@@ -91,17 +91,17 @@ Once the application launches, use the `Transcription Options` tab to set up you
 
 * **_Input File_**: Click Browse to select the audio or video file you want to transcribe.
 
-* **_Model_**: Select a Whisper model (e.g., base, medium, large-v3). Smaller models are faster but less accurate.
+* **_Output Directory_**: Specify an output folder (-o). If left blank, the files will be saved in the current working directory.
 
 * **_Task_**: Choose between transcribe (default) or translate (transcribe audio to English).
 
 * **_Language_**: Enter the language of the audio (e.g., fr for French or ja for Japanese). Leave as auto to let Whisper detect it.
 
+* **_Model_**: Select a Whisper model (e.g., base, medium, large-v3). Smaller models are faster but less accurate.
+
 * **_Device_**: Select your preferred device (cpu, cuda, xpu, mps for Apple Silicon).
 
 * **_Output Formats_**: Select the desired output file formats (.txt, .srt, .vtt, etc.).
-
-* **_Output Directory_**: Specify an output folder (-o). If left blank, the files will be saved in the current working directory.
 
 * **_Options (Flags)/Extra CLI Args_**: Adjust parameters like Verbose output (by default True, recommended for viewing progress) and Word-level timestamps.
 
@@ -114,15 +114,15 @@ Consult [whisper](https://github.com/openai/whisper) github or use the `whisper 
 
 1. Click the `Execute` button to start the process.
 
-2. The application will automatically switch to the `Output Log` tab.
+2. The application will automatically switch to the `Live Output` tab.
 
 3. The logs will display the full command executed and the real-time output from the Whisper CLI.
 
-For advanced users, the `Show Full Command` option displays the completed CLI command. It can be used to double check or debug if you have selected the right options before executing.
+The `Show Full Command` option displays the completed CLI command. It can be used to double check or debug if you have selected the right options before executing.
 
 ### Stop or Clear
 
-* **_Stop Process_**: Click the `Stop` button to immediately terminate the running transcription command.
+* **_Stop_**: Click the `Stop` button to immediately terminate the running transcription command.
 
 * **_Clear Log_**: Use the `Clear Log` button to empty the current output history.
 
