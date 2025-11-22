@@ -12,7 +12,7 @@ import torch
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from pathlib import Path
-from typing import Optional
+from typing import Optional, List
 
 from PySide6.QtCore import (
     Qt,
@@ -388,6 +388,14 @@ class WhisperGUI(QWidget):
     OUTPUT_FORMATS = ["txt", "vtt", "srt", "tsv", "json", "all"]
     COMMON_EXTENSIONS = OUTPUT_FORMATS[:-1] + ['doc', 'docx', 'pdf', 'csv', 'mp3', 'wav', 'mp4']
 
+    WARNING_KEYWORDS = [
+        "UserWarning",
+        "FutureWarning",
+        "DeprecationWarning",
+        "FP16 is not supported",
+        "Performing inference on CPU",
+        "tqdm" # often creates messy progress bars in text output
+    ]
 
     def __init__(self):
         super().__init__()
@@ -407,28 +415,36 @@ class WhisperGUI(QWidget):
                     self.available_devices.append((f"cuda:{i}", f"{name} (cuda:{i})"))
         except Exception as e:
             print(f"Error checking CUDA: {e}")
+            pass
         
         # 2. Intel ARC / iGPU (via IPEX)
         try:
             import importlib.util
             # Check if the package exists without actually importing it yet
             if importlib.util.find_spec("intel_extension_for_pytorch") is not None:
-                import intel_extension_for_pytorch
+                try:
+                    import intel_extension_for_pytorch
                 
-                # Now check if the hardware is actually available
-                if hasattr(torch, 'xpu') and torch.xpu.is_available():
-                    count = torch.xpu.device_count()
-                    for i in range(count):
-                        name = torch.xpu.get_device_name(i)
-                        self.available_devices.append((f"xpu:{i}", f"{name} (xpu:{i})"))
+                    # Now check if the hardware is actually available
+                    if hasattr(torch, 'xpu') and torch.xpu.is_available():
+                        count = torch.xpu.device_count()
+                        for i in range(count):
+                            name = torch.xpu.get_device_name(i)
+                            self.available_devices.append((f"xpu:{i}", f"{name} (xpu:{i})"))
+                except Exception:
+                    # Suppress IPEX errors (e.g., version mismatch) so the GUI doesn't crash for NVIDIA users
+                    pass
         except Exception as e:
             print(f"Error checking XPU: {e}")
+            # Silently pass general check errors
+            pass
 
         # 3. Apple Silicon (MPS)
         try:
             if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
                 self.available_devices.append(("mps", "Apple Silicon (mps)"))
-        except Exception:
+        except Exception as e:
+            print(f"Error checking MPS: {e}")
             pass
 
         self.available_devices.append(("cpu", "CPU"))
@@ -446,8 +462,12 @@ class WhisperGUI(QWidget):
 
         self.worker: Optional[ProcessWorker] = None
         self.custom_output_name: Optional[str] = None # Stores cleaned custom name for post-processing
+
+        # Logs for separate handling
+        self.log_clean: List[str] = []
+        self.log_warnings: List[str] = []
         
-        # VRAM requirements (GB) - Re-added for VRAM logic
+        # VRAM requirements (GB)
         self.MODEL_VRAM = {
             "tiny": 1,
             "base": 1,
@@ -557,6 +577,7 @@ class WhisperGUI(QWidget):
         content.setSpacing(10)
 
         exe_box = QGroupBox("Configuration")
+        exe_box.setStyleSheet("QGroupBox::title { font-weight: bold; }")
         exe_layout = QHBoxLayout()
         exe_layout.setSpacing(6)
         exe_layout.addWidget(QLabel("Executable:"))
@@ -573,8 +594,9 @@ class WhisperGUI(QWidget):
         content.addWidget(exe_box)
 
         opts_box = QGroupBox("Transcription Options")
+        opts_box.setStyleSheet("QGroupBox::title { font-weight: bold; }")
         opts_grid = QGridLayout()
-        opts_grid.setSpacing(8)
+        opts_grid.setSpacing(6)
         
         opts_grid.setColumnStretch(1, 10)
         opts_grid.setColumnStretch(3, 10)
@@ -683,6 +705,7 @@ class WhisperGUI(QWidget):
         content.addWidget(opts_box)
 
         cmd_box = QGroupBox("Control")
+        cmd_box.setStyleSheet("QGroupBox::title { font-weight: bold; }")
         cmd_layout = QVBoxLayout()
         top_h = QHBoxLayout()
         self.show_cmd_btn = QPushButton("Show Full Command")
@@ -711,6 +734,7 @@ class WhisperGUI(QWidget):
         content.addWidget(cmd_box)
 
         live_box = QGroupBox("Live Output")
+        live_box.setStyleSheet("QGroupBox::title { font-weight: bold; }")
         live_layout = QVBoxLayout()
         self.live_display = QPlainTextEdit()
         self.live_display.setReadOnly(True)
@@ -874,7 +898,7 @@ class WhisperGUI(QWidget):
                 f"• Available VRAM: {vram:.1f}GB\n\n"
                 f"Status: VRAM is sufficient for the selected model."
             )
-        if req - vram <= 1:
+        elif req - vram <= 1:
             # VRAM is sufficient (e.g., 5.7 GB >= 5 GB with margin of 1GB)
             self.vram_status.setText("  Sufficient VRAM (Unstable)")
             self.vram_status.setStyleSheet("color: orange; font-weight: bold;")
@@ -1037,13 +1061,7 @@ class WhisperGUI(QWidget):
         outdir = self.out_dir_input.text().strip()
         if outdir:
             argv += ["--output_dir", outdir]
-        
-        # --- File Naming Logic ---
-        # The `--overwrite` flag is added unconditionally to ensure the whisper
-        # process always succeeds in generating the file(s) needed for renaming.
-        argv += ["--overwrite"]
-        # -------------------------
-        
+
         device_cmd = self.device_combo.currentData()
         if device_cmd:
             argv += ["--device", str(device_cmd)]
@@ -1129,6 +1147,10 @@ class WhisperGUI(QWidget):
         if res != QMessageBox.Yes:
             return
 
+        # Initialize logging lists for this run
+        self.log_clean = []
+        self.log_warnings = []
+
         self.live_display.clear()
         self.run_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
@@ -1146,18 +1168,33 @@ class WhisperGUI(QWidget):
             QTimer.singleShot(1400, lambda: self.run_btn.setEnabled(True))
 
     def append_live(self, text: str):
-        if "UserWarning: Performing inference on CPU" in text:
-            return
-        if "UserWarning: FP16 is not supported on CPU" in text:
-            return
-
-        tc = self.live_display.textCursor()
-        tc.movePosition(QTextCursor.End)
-        self.live_display.setTextCursor(tc)
-        self.live_display.insertPlainText(text)
-        self.live_display.verticalScrollBar().setValue(
-            self.live_display.verticalScrollBar().maximum()
-        )
+        # Process text line by line (pty might send chunks)
+        lines = text.splitlines(keepends=True)
+        
+        for line in lines:
+            stripped = line.strip()
+            # Check for warnings
+            is_warning = False
+            for keyword in self.WARNING_KEYWORDS:
+                if keyword in stripped:
+                    is_warning = True
+                    break
+            
+            if is_warning:
+                # Log to warnings, do NOT show in live display
+                self.log_warnings.append(stripped)
+                # Optionally print to console for debug if needed: print(f"DEBUG-HIDDEN: {stripped}")
+            else:
+                # Log to clean transcript and show in UI
+                self.log_clean.append(stripped)
+                
+                tc = self.live_display.textCursor()
+                tc.movePosition(QTextCursor.End)
+                self.live_display.setTextCursor(tc)
+                self.live_display.insertPlainText(line)
+                self.live_display.verticalScrollBar().setValue(
+                    self.live_display.verticalScrollBar().maximum()
+                )
 
     def on_finished(self, exit_code: int):
         self.append_live(f"\n[Process finished with exit code {exit_code}]")
@@ -1170,12 +1207,22 @@ class WhisperGUI(QWidget):
                 self._rename_output_files()
             # --------------------
 
-            QMessageBox.information(
-                self, "Done", "Transcription finished successfully."
-            )
+            if self.log_warnings:
+                # Process completed but had hidden warnings
+                QMessageBox.information(
+                    self, "Done with Warnings", 
+                    f"Process completed successfully, but {len(self.log_warnings)} warnings were hidden from view.\n\n"
+                    "The 'Copy to Clipboard' button will copy only the clean transcript."
+                )
+            else:
+                # Clean success
+                QMessageBox.information(
+                    self, "Done", "Transcription finished successfully."
+                )
         else:
-            text = self.live_display.toPlainText()
-            error_details = text[-1000:]
+            # Process failed
+            # Get tail of live output for context
+            error_details = self.live_display.toPlainText()[-1000:]
             QMessageBox.critical(
                 self,
                 "Error",
@@ -1183,17 +1230,22 @@ class WhisperGUI(QWidget):
             )
 
     def copy_to_clipboard(self):
-        text = self.live_display.toPlainText()
-        lines = text.splitlines()
-        while lines and not lines[-1].strip():
-            lines.pop()
-        if lines and "[Process finished" in lines[-1]:
-            lines.pop()
+        # Filter out the final exit-code marker
+        clean_filtered = [
+            line for line in self.log_clean
+            if not line.strip().startswith("[Process finished with exit code") and
+            not line.strip().startswith("[Successfully renamed output files")
+        ]
 
-        QApplication.clipboard().setText("\n".join(lines))
-        QMessageBox.information(self, "Copied", "Output copied to clipboard.")
+        clean_text = "\n".join(clean_filtered)
+
+        QApplication.clipboard().setText(clean_text)
+        QMessageBox.information(self, "Copied", "Transcript copied to clipboard (warnings excluded).")
 
     def closeEvent(self, event):
+        # Save (with and without execution)
+        self._save_settings()
+
         if self.worker and self.worker.isRunning():
             self.worker.stop()
             self.worker.wait(500)
