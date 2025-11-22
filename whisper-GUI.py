@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QGroupBox,
     QMessageBox,
-    QCheckBox,
+    QCheckBox, 
     QGridLayout,
     QFrame,
     QGraphicsDropShadowEffect,
@@ -196,7 +196,6 @@ def ensure_qss_files():
     p_dark = Path("whisper_styles_dark.qss")
     p_light.write_text(LIGHT_QSS)
     p_dark.write_text(DARK_QSS)
-
 
 # -------------------- PTY Process Worker --------------------
 class ProcessWorker(QThread):
@@ -387,6 +386,8 @@ class WhisperGUI(QWidget):
     TASKS = ["transcribe", "translate"]
     MODELS = ["tiny", "base", "small", "medium", "large", "turbo"]
     OUTPUT_FORMATS = ["txt", "vtt", "srt", "tsv", "json", "all"]
+    COMMON_EXTENSIONS = OUTPUT_FORMATS[:-1] + ['doc', 'docx', 'pdf', 'csv', 'mp3', 'wav', 'mp4']
+
 
     def __init__(self):
         super().__init__()
@@ -444,11 +445,27 @@ class WhisperGUI(QWidget):
         self.current_theme = self.settings.value("theme", "light")
 
         self.worker: Optional[ProcessWorker] = None
+        self.custom_output_name: Optional[str] = None # Stores cleaned custom name for post-processing
+        
+        # VRAM requirements (GB) - Re-added for VRAM logic
+        self.MODEL_VRAM = {
+            "tiny": 1,
+            "base": 1,
+            "small": 2,
+            "medium": 5,
+            "large": 10,
+            "turbo": 6,
+        }
+        
         self._build_ui()
         self._load_settings()
         self.apply_styles(first=True)
         self._apply_shadow()
         self._fade_in()
+
+    def bold_text(self, text):
+        """Wraps text in HTML bold tags (<b>) for display in QMessageBox."""
+        return "<b>" + text + "</b>"
 
     def toggle_theme(self):
         self.current_theme = "dark" if self.current_theme == "light" else "light"
@@ -536,8 +553,8 @@ class WhisperGUI(QWidget):
 
         content_widget = QWidget()
         content = QVBoxLayout(content_widget)
-        content.setContentsMargins(18, 18, 18, 18)
-        content.setSpacing(14)
+        content.setContentsMargins(14, 14, 14, 14)
+        content.setSpacing(10)
 
         exe_box = QGroupBox("Configuration")
         exe_layout = QHBoxLayout()
@@ -557,18 +574,24 @@ class WhisperGUI(QWidget):
 
         opts_box = QGroupBox("Transcription Options")
         opts_grid = QGridLayout()
-        opts_grid.setSpacing(10)
-        opts_grid.setColumnStretch(1, 1)
-        opts_grid.setColumnStretch(3, 1)
+        opts_grid.setSpacing(8)
+        
+        opts_grid.setColumnStretch(1, 10)
+        opts_grid.setColumnStretch(3, 10)
 
+        l_audio = QLabel("Input File:")
+        l_out = QLabel("Output Dir:")
         l_lang = QLabel("Language:")
         l_task = QLabel("Task:")
         l_model = QLabel("Model:")
         l_fmt = QLabel("Format:")
-        l_out = QLabel("Output Dir:")
-        l_audio = QLabel("Input File:")
         l_extra = QLabel("Extra CLI Args:")
         l_device = QLabel("Device:")
+        
+        l_out_name = QLabel("Output Filename:")
+        self.out_name_input = QLineEdit()
+        self.out_name_input.setPlaceholderText("Leave empty to use input filename (default)")
+        self.out_name_input.setToolTip("Optional. If provided, the output file(s) will be renamed to this name.")
 
         self.lang_combo = QComboBox()
         self.lang_combo.addItems(self.LANGUAGES)
@@ -578,6 +601,9 @@ class WhisperGUI(QWidget):
         self.model_combo.addItems(self.MODELS)
         self.format_combo = QComboBox()
         self.format_combo.addItems(self.OUTPUT_FORMATS)
+
+        self.vram_status = QLabel("")
+        self.vram_status.setStyleSheet("font-weight: bold;")
 
         self.out_dir_input = QLineEdit()
         out_b = QPushButton("Browse")
@@ -597,32 +623,61 @@ class WhisperGUI(QWidget):
         self.extra_args.setPlaceholderText(
             "Free form arguments (e.g. --temperature 0.0)"
         )
-        self.overwrite_chk = QCheckBox("Overwrite existing output files")
         
         self.device_combo = QComboBox()
         for device_id, display_name in self.available_devices:
             self.device_combo.addItem(display_name, device_id)
         self.device_combo.setToolTip("Select GPU or CPU for inference")
 
-        # Layout Order
-        opts_grid.addWidget(l_audio, 0, 0)
-        opts_grid.addLayout(audio_h, 0, 1, 1, 3)
-        opts_grid.addWidget(l_out, 1, 0)
-        opts_grid.addLayout(out_h, 1, 1, 1, 3)
-        opts_grid.addWidget(l_task, 2, 0)
-        opts_grid.addWidget(self.task_combo, 2, 1)
-        opts_grid.addWidget(l_lang, 2, 2)
-        opts_grid.addWidget(self.lang_combo, 2, 3)
-        opts_grid.addWidget(l_model, 3, 0)
-        opts_grid.addWidget(self.model_combo, 3, 1)
-        opts_grid.addWidget(l_fmt, 3, 2)
-        opts_grid.addWidget(self.format_combo, 3, 3)
-        opts_grid.addWidget(l_device, 4, 0)
-        opts_grid.addWidget(self.device_combo, 4, 1)
-        opts_grid.addWidget(self.overwrite_chk, 4, 2)
+        # =======================================================
+        # LAYOUT: 
+        # Row 0: Input File (Spans 3 columns)
+        # Row 1: Output Dir (Spans 3 columns)
+        # Row 2: Output Filename (Spans 3 columns)
+        # Row 3: Task | Language
+        # Row 4: Model | Format
+        # Row 5: Device | VRAM Status
+        # Row 6: Extra CLI Args (Spans 3 columns)
+        # =======================================================
         
-        opts_grid.addWidget(l_extra, 5, 0)
-        opts_grid.addWidget(self.extra_args, 5, 1, 1, 3)
+        # Row 0: Input File
+        opts_grid.addWidget(l_audio, 0, 0)
+        opts_grid.addLayout(audio_h, 0, 1, 1, 3) # Span 3 columns (1, 2, 3)
+
+        # Row 1: Output Dir
+        opts_grid.addWidget(l_out, 1, 0)
+        opts_grid.addLayout(out_h, 1, 1, 1, 3) # Span 3 columns (1, 2, 3)
+        
+        # Row 2: Output Filename
+        opts_grid.addWidget(l_out_name, 2, 0)
+        opts_grid.addWidget(self.out_name_input, 2, 1, 1, 3) # Span 3 columns (1, 2, 3)
+
+        # Row 3: Task | Language (Symmetrical)
+        opts_grid.addWidget(l_task, 3, 0)
+        opts_grid.addWidget(self.task_combo, 3, 1)
+        opts_grid.addWidget(l_lang, 3, 2)
+        opts_grid.addWidget(self.lang_combo, 3, 3)
+
+        # Row 4: Model | Format (Symmetrical)
+        opts_grid.addWidget(l_model, 4, 0)
+        opts_grid.addWidget(self.model_combo, 4, 1)
+        opts_grid.addWidget(l_fmt, 4, 2)
+        opts_grid.addWidget(self.format_combo, 4, 3)
+        
+        # Row 5: Device | VRAM Status (Symmetrical Grouping)
+        opts_grid.addWidget(l_device, 5, 0)
+        opts_grid.addWidget(self.device_combo, 5, 1)
+        
+        # Use an inner QHBoxLayout for the VRAM status label to control its stretching
+        vram_h = QHBoxLayout()
+        vram_h.addWidget(self.vram_status)
+        vram_h.addStretch() 
+        # Place the VRAM status group in columns 2-3 (Label/Status | Stretch)
+        opts_grid.addLayout(vram_h, 5, 2, 1, 2) 
+
+        # Row 6: Extra CLI Args
+        opts_grid.addWidget(l_extra, 6, 0)
+        opts_grid.addWidget(self.extra_args, 6, 1, 1, 3) 
 
         opts_box.setLayout(opts_grid)
         content.addWidget(opts_box)
@@ -682,6 +737,9 @@ class WhisperGUI(QWidget):
         self.audio_input.setText(self.settings.value("audio_file", ""))
         self.extra_args.setText(self.settings.value("extra_args", ""))
         
+        # Load new setting
+        self.out_name_input.setText(self.settings.value("output_filename", ""))
+        
         model = self.settings.value("model", "medium")
         if model in self.MODELS:
             self.model_combo.setCurrentText(model)
@@ -712,6 +770,175 @@ class WhisperGUI(QWidget):
         self.settings.setValue("task", self.task_combo.currentText())
         self.settings.setValue("output_format", self.format_combo.currentText())
         self.settings.setValue("device_text", self.device_combo.currentText())
+        
+        # Save new setting
+        self.settings.setValue("output_filename", self.out_name_input.text())
+        
+    def _clean_filename(self, filename: str) -> str:
+        """Strips common file extensions from a filename."""
+        if not filename:
+            return ""
+        
+        name = filename
+        for ext in self.COMMON_EXTENSIONS:
+            if name.lower().endswith(f".{ext}"):
+                # Recursively check case where user inputs "file.txt.srt"
+                return self._clean_filename(name[:-len(f".{ext}")]) 
+        return name
+
+    def _rename_output_files(self):
+        """
+        Renames the output files generated by whisper from the audio base name
+        to the user's custom name.
+        """
+        # 1. Get necessary paths and names
+        audio_path = Path(self.audio_input.text().strip())
+        output_dir = Path(self.out_dir_input.text().strip() or audio_path.parent)
+        custom_name = self.custom_output_name # Already cleaned
+        
+        if not custom_name or not audio_path.exists():
+            return # Should not happen if called correctly
+
+        # Whisper output base name is the input file name without extension
+        original_base_name = audio_path.stem
+
+        # Determine which formats were generated
+        formats_to_check = [self.format_combo.currentText()]
+        if self.format_combo.currentText() == "all":
+            formats_to_check = [f for f in self.OUTPUT_FORMATS if f != "all"]
+        
+        # 2. Perform renaming
+        renamed_files = []
+        for fmt in formats_to_check:
+            original_file = output_dir / f"{original_base_name}.{fmt}"
+            target_file = output_dir / f"{custom_name}.{fmt}"
+            
+            if original_file.exists():
+                try:
+                    # Delete existing target file first to prevent [WinError 183] on Windows 
+                    # and ensure a clean rename operation.
+                    if target_file.exists():
+                        target_file.unlink() 
+                    
+                    original_file.rename(target_file)
+                    renamed_files.append(target_file.name)
+                except Exception as e:
+                    self.append_live(f"\n[WARNING: Failed to rename {original_file.name} to {target_file.name}: {e}]")
+
+        if renamed_files:
+            self.append_live(f"\n[Successfully renamed output files: {', '.join(renamed_files)}]")
+
+    def get_device_vram(self, device_id):
+        """Returns total VRAM (GB) for a CUDA device, otherwise None."""
+        if not device_id.startswith("cuda"):
+            return None
+        try:
+            idx = int(device_id.split(":")[1])
+            props = torch.cuda.get_device_properties(idx)
+            # Return VRAM in GB
+            return props.total_memory / 1024**3
+        except Exception:
+            # Catch errors if torch is not installed or device is unavailable
+            return None
+
+    def update_vram_status(self):
+        """Updates UI label and tooltip when model/device changes."""
+        model = self.model_combo.currentText()
+        device_id = self.device_combo.currentData()
+
+        req = self.MODEL_VRAM.get(model, 1)
+        vram = self.get_device_vram(device_id)
+
+        # CPU / MPS / XPU: no VRAM limit
+        if device_id == "cpu": # or device_id == "mps" or device_id.startswith("xpu"):
+            self.vram_status.setText("✓ Using CPU — no VRAM limits")
+            self.vram_status.setStyleSheet("color: green; font-weight: bold;")
+            self.vram_status.setToolTip("CPU/MPS/XPU device selected. VRAM checking is not applicable.")
+            return
+
+        # CUDA device - check VRAM
+        if vram is None:
+            self.vram_status.setText("⚠ VRAM Check Failed")
+            self.vram_status.setStyleSheet("color: orange; font-weight: bold;")
+            self.vram_status.setToolTip("Cannot read GPU VRAM. Proceed with caution.\n\nRequired VRAM for selected model: ~{} GB".format(req))
+            return
+
+        # Check against the requirement (vram >= req is sufficient)
+        if vram >= req:
+            # VRAM is sufficient (e.g., 5.7 GB >= 5 GB)
+            self.vram_status.setText("✓ Sufficient VRAM")
+            self.vram_status.setStyleSheet("color: green; font-weight: bold;")
+            tooltip = (
+                f"VRAM Check for '{model}' model:\n\n"
+                f"• Model Requirement: ~{req}GB\n"
+                f"• Available VRAM: {vram:.1f}GB\n\n"
+                f"Status: VRAM is sufficient for the selected model."
+            )
+        if req - vram <= 1:
+            # VRAM is sufficient (e.g., 5.7 GB >= 5 GB with margin of 1GB)
+            self.vram_status.setText("  Sufficient VRAM (Unstable)")
+            self.vram_status.setStyleSheet("color: orange; font-weight: bold;")
+            tooltip = (
+                f"VRAM Check for '{model}' model:\n\n"
+                f"• Model Requirement: ~{req}GB\n"
+                f"• Available VRAM: {vram:.1f}GB\n\n"
+                f"Status: VRAM might be sufficient for the selected model."
+            )
+        else:
+            # VRAM is insufficient (e.g., 5.7 GB < 10 GB for 'large')
+            self.vram_status.setText(
+                "⚠ Insufficient VRAM"
+            )
+            self.vram_status.setStyleSheet("color: red; font-weight: bold;")
+            tooltip = (
+                f"VRAM Check for '{model}' model:\n\n"
+                f"• Model Requirement: ~{req}GB\n"
+                f"• Available VRAM: {vram:.1f}GB\n\n"
+                f"Status: Insufficient VRAM!**\n"
+                f"The process is highly likely to crash with an Out-of-Memory error."
+            )
+            
+        self.vram_status.setToolTip(tooltip)
+            
+    def check_gpu_memory_warning(self):
+        """Shows a warning if VRAM is insufficient, allowing the user to override."""
+        model = self.model_combo.currentText()
+        device_id = self.device_combo.currentData()
+        
+        # Only check CUDA devices
+        if not device_id.startswith("cuda"):
+            return True
+
+        req = self.MODEL_VRAM.get(model, 1)
+        vram = self.get_device_vram(device_id)
+
+        if vram is None:
+            # Cannot read VRAM, let the user proceed but issue a minor warning
+            QMessageBox.warning(
+                self,
+                "GPU VRAM Unknown",
+                "Could not detect VRAM for the selected CUDA device. Proceeding may lead to a crash if memory is insufficient."
+            )
+            return True # Allow execution
+
+        # Check VRAM against the requirement
+        if vram < req:
+            res = QMessageBox.warning(
+                self,
+                "Insufficient GPU Memory!",
+                f"<p>"
+                f"Your GPU has only {vram:.1f}GB VRAM, but the selected model '{model}' requires ~{req} GB.<br>"
+                f"The process is highly likely to crash with an Out-of-Memory error.<br><br>"
+                f"Do you want to {self.bold_text('Execute')} anyway or {self.bold_text('Cancel')}?"
+                f"</p>",
+                QMessageBox.Yes | QMessageBox.Cancel,
+                QMessageBox.Cancel,
+            )
+            # If the user chooses Cancel, stop the execution
+            return res == QMessageBox.Yes
+        
+        # VRAM is sufficient
+        return True
 
     # -------------------- IO Helpers (Forced Non-Native) --------------------
     def browse_executable(self):
@@ -811,8 +1038,11 @@ class WhisperGUI(QWidget):
         if outdir:
             argv += ["--output_dir", outdir]
         
-        if self.overwrite_chk.isChecked():
-            argv += ["--overwrite"]
+        # --- File Naming Logic ---
+        # The `--overwrite` flag is added unconditionally to ensure the whisper
+        # process always succeeds in generating the file(s) needed for renaming.
+        argv += ["--overwrite"]
+        # -------------------------
         
         device_cmd = self.device_combo.currentData()
         if device_cmd:
@@ -836,7 +1066,42 @@ class WhisperGUI(QWidget):
                 self, "Missing audio", "Please select an existing audio file."
             )
             return
+            
         self._save_settings()
+
+        # --- Custom Filename Logic and Warning ---
+        custom_name_raw = self.out_name_input.text().strip()
+        self.custom_output_name = self._clean_filename(custom_name_raw) if custom_name_raw else None
+
+        # Warning/Confirmation Popup (If using default naming)
+        if not self.custom_output_name:
+            audio_path = Path(audio)
+            output_dir = Path(self.out_dir_input.text().strip() or audio_path.parent)
+            original_base_name = audio_path.stem
+            
+            # Check for any existing files that will be overwritten
+            formats_to_check = [self.format_combo.currentText()]
+            if self.format_combo.currentText() == "all":
+                formats_to_check = [f for f in self.OUTPUT_FORMATS if f != "all"]
+            
+            will_overwrite = any((output_dir / f"{original_base_name}.{fmt}").exists() for fmt in formats_to_check)
+            
+            if will_overwrite:
+                res = QMessageBox.warning(
+                    self,
+                    "Output Filename Empty - Potential Overwrite!",
+                    f"<p>"
+                    f"The {self.bold_text('Output Filename')} field is empty.<br><br>"
+                    f"The transcribed file will {self.bold_text('overwrite')} any existing files with the same name and extension in the output directory ('{output_dir.name}/').<br><br>"
+                    f"Do you want to {self.bold_text('Continue')} and {self.bold_text('overwrite')}, or {self.bold_text('Cancel')}?"
+                    f"</p>",
+                    QMessageBox.Ok | QMessageBox.Cancel,
+                    QMessageBox.Cancel,
+                )
+                if res != QMessageBox.Ok:
+                    return
+
+        # -----------------------------------------------------------
 
         argv = self.build_command(dry_run=False)
         if isinstance(argv, str):
@@ -849,10 +1114,15 @@ class WhisperGUI(QWidget):
         pretty = " ".join(shlex.quote(x) for x in wrapped)
         self.cmd_preview.setPlainText(pretty)
 
+        # -------------------- VRAM CHECK WARNING ---------------------
+        if not self.check_gpu_memory_warning():
+            return
+        
         res = QMessageBox.question(
             self,
             "Confirm execute",
-            f"Execute the following command?\n\n{pretty}",
+            #f"Execute the following command?\n\n{pretty}",
+            "Are you sure you want to continue?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.Yes,
         )
@@ -893,7 +1163,13 @@ class WhisperGUI(QWidget):
         self.append_live(f"\n[Process finished with exit code {exit_code}]")
         self.run_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
+        
         if exit_code == 0:
+            # --- RENAME LOGIC ---
+            if self.custom_output_name:
+                self._rename_output_files()
+            # --------------------
+
             QMessageBox.information(
                 self, "Done", "Transcription finished successfully."
             )
@@ -922,6 +1198,17 @@ class WhisperGUI(QWidget):
             self.worker.stop()
             self.worker.wait(500)
         event.accept()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        try:
+            # Connect signals for live VRAM check
+            self.model_combo.currentIndexChanged.connect(self.update_vram_status)
+            self.device_combo.currentIndexChanged.connect(self.update_vram_status)
+            # Initial status update
+            self.update_vram_status()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
