@@ -234,7 +234,7 @@ class WhisperDPG:
                                         "mp3", "wav", "mp4"]
     WARNING_KEYWORDS = ("UserWarning", "FutureWarning", "DeprecationWarning",
                         "FP16 is not supported", "Performing inference on CPU")
-    SETTINGS_PATH = Path.home() / ".config" / "whisper-gui" / "settings_dpg.ini"
+    SETTINGS_PATH = Path.home() / ".config" / "whisper-gui" / "settings.ini"
     DEFAULT_OUTPUT_DIR = Path.home() / "Whisper-Transcripts"
     MAX_LOG_CHARS = 200_000
 
