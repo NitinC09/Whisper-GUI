@@ -1,6 +1,6 @@
 # Whisper GUI Documentation
 
-This program provides a **graphical user interface (GUI)** built with PySide6 for running the **OpenAI Whisper transcription tool**. 
+This program provides a **graphical user interface (GUI)** built with Dear PyGui for running the **OpenAI Whisper transcription tool**. 
 It handles command construction, execution, and real-time log output, allowing you to easily configure transcription tasks without using the command line.
 
 ---
