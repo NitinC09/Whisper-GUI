@@ -1,4 +1,4 @@
-PySide6
 openai-whisper
 torch
 intel_extension_for_pytorch
+dearpygui

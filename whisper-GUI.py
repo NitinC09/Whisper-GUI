@@ -1,287 +1,156 @@
 #!/usr/bin/env python3
 
-import sys
+from __future__ import annotations
+
 import os
+import queue
 import shlex
-import subprocess
-import pty
-import select
 import shutil
 import threading
-import torch
-import tkinter as tk
-from tkinter import filedialog, messagebox
+import subprocess
+import importlib.util
+import platform
+import configparser
 from pathlib import Path
-from typing import Optional, List
+from typing import Optional
 
-from PySide6.QtCore import (
-    Qt,
-    QThread,
-    Signal,
-    QSettings,
-    QTimer,
-    QPropertyAnimation,
-    QPoint,
-    QSize,
-)
-from PySide6.QtGui import QTextCursor, QIcon, QPixmap, QColor
-from PySide6.QtWidgets import (
-    QApplication,
-    QWidget,
-    QLabel,
-    QComboBox,
-    QLineEdit,
-    QPushButton,
-    QPlainTextEdit,
-    QFileDialog,
-    QVBoxLayout,
-    QHBoxLayout,
-    QGroupBox,
-    QMessageBox,
-    QCheckBox, 
-    QGridLayout,
-    QFrame,
-    QGraphicsDropShadowEffect,
-    QListView,
-)
+import dearpygui.dearpygui as dpg
+import whisper
+from whisper.tokenizer import LANGUAGES
 
-# -------------------- Embedded QSS strings (light & dark) --------------------
-LIGHT_QSS = r"""
-QWidget#MainWindow { background-color: #f7f8fa; border: 1px solid #d0d7df; border-radius: 12px; }
-QFrame#TitleBar { background-color: #ffffff; border-top-left-radius: 12px; border-top-right-radius: 12px; border-bottom: 1px solid #e3e5e8; }
-QLabel#TitleLabel { color: #1e293b; font-weight: 600; font-size: 15px; font-family: 'Segoe UI', sans-serif; }
-QPushButton.TitleBtn { background: transparent; border: none; color: #475569; border-radius: 6px; font-size: 13px; padding: 4px; }
-QPushButton.TitleBtn:hover { background-color: #e5e7eb; }
-QPushButton#BtnClose:hover { background-color: #ef4444; }
+try:
+    import torch
+except Exception:
+    torch = None
 
-QGroupBox { margin-top: 16px; padding: 18px; padding-top: 20px; border-radius: 10px; background-color: #ffffff; border: 1px solid #e2e4e7; }
-QGroupBox::title { left: 14px; padding: 0 6px; color: #1e293b; font-family: 'Segoe UI', sans-serif; font-size: 14px; font-weight: 900; subcontrol-position: top left; subcontrol-origin: margin; margin-top: -2px; background-color: #ffffff; }
+try:
+    import intel_extension_for_pytorch
+except Exception:
+    torch.xpu = None
 
-QLabel { color: #111827; }
+try:
+    import pty
+    import select
+    HAVE_PTY = True
+except Exception:
+    HAVE_PTY = False
 
-QLineEdit, QComboBox { border: 1px solid #cbd5e1; background-color: #f9fafb; border-radius: 8px; padding: 7px 10px; color: #111827; font-size: 13px; }
-QLineEdit:focus, QComboBox:focus { border: 1px solid #6366f1; background-color: #ffffff; }
-
-QPushButton { background-color: white; border: 1px solid #d1d5db; border-radius: 8px; padding: 6px 14px; font-weight: 600; color: #374151; }
-QPushButton:hover { background-color: #f3f4f6; }
-QPushButton#BtnExecute { background-color: #4f46e5; color: white; border: none; padding: 8px 16px; font-size: 14px; border-radius: 8px; }
-QPushButton#BtnStop { background-color: #ef4444; color: white; border-radius: 8px; padding: 8px 16px; font-size: 14px; }
-
-QPlainTextEdit { background-color: #f9fafb; color: #111827; border-radius: 10px; padding: 12px; font-family: Consolas, monospace; font-size: 13px; border: 1px solid #cbd5e1; }
-QCheckBox { color: #374151; spacing: 8px; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #cbd5e1; border-radius: 4px; background: #f9fafb; }
-QCheckBox::indicator:checked { background-color: #4f46e5; border: 1px solid #4f46e5; image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'/></svg>"); }
-QMessageBox { background-color: #f7f8fa; }
-"""
-
-DARK_QSS = r"""
-QWidget#MainWindow { background-color: #0b1020; border: 1px solid #111827; border-radius: 12px; }
-QFrame#TitleBar { background-color: qlineargradient(spread:pad, x1:0, y1:0, x2:1, y2:0, stop:0 #071026, stop:1 #0b1228); border-top-left-radius: 12px; border-top-right-radius: 12px; border-bottom: 1px solid #111827; }
-QLabel#TitleLabel { color: #e6eef8; font-weight: 600; font-size: 15px; }
-
-QPushButton.TitleBtn { background: transparent; border: none; color: #e6eef8; border-radius: 6px; font-size: 13px; padding: 4px; }
-QPushButton.TitleBtn:hover { background-color: rgba(255,255,255,0.04); }
-QPushButton#BtnClose:hover { background-color: #ff6b6b; color: white; }
-
-QGroupBox { margin-top: 16px; padding: 20px 18px 18px 18px; border-radius: 10px; background-color: #081225; border: 1px solid #0f1724; }
-QGroupBox::title { color: #e6eef8; left: 14px; padding: 0 6px; font-family: 'Segoe UI', sans-serif; font-size: 14px; font-weight: 900; subcontrol-position: top left; subcontrol-origin: margin; margin-top: -4px; background-color: #081225; }
-
-QLabel { color: #e6eef8; }
-
-QLineEdit, QComboBox { border: 1px solid #1f2a37; background-color: #162035; border-radius: 8px; padding: 7px 10px; color: #e6eef8; font-size: 13px; }
-QLineEdit:focus, QComboBox:focus { border: 1px solid #6366f1; background-color: #162035; }
-QLineEdit[placeholderText]:empty { color: #9ca3af; }
-
-/* ---- Combobox Dropdown Fix (Simplified to match Light Mode logic) ---- */
-QComboBox QAbstractItemView {
-    background-color: #162035;
-    color: #e6eef8;
-    border: 1px solid #374151;
-    outline: 0;
-    /* We set the selection background here. This handles the hover state natively */
-    selection-background-color: #6366f1; /* Bright Indigo */
-    selection-color: white;
-}
-/* Remove complex item selectors that were causing the outline-only bug */
-QComboBox QAbstractItemView::item {
-    border: none;
-    padding: 4px;
+# =========================================================
+#  palettes (RGBA tuples for DPG)
+# =========================================================
+PALETTES = {
+    "light": dict(
+        bg=(236, 236, 238), card=(252, 252, 253), card_inner=(245, 245, 247),
+        border=(213, 213, 218), field=(255, 255, 255), field_border=(199, 199, 204),
+        text=(28, 28, 30), muted=(120, 120, 128),
+        accent=(0, 115, 255), accent_hover=(0, 165, 255), accent_active=(0, 105, 224),
+        danger=(255, 59, 48), danger_hover=(255, 86, 76), danger_active=(224, 48, 38),
+        exec=(220, 53, 47), exec_hover=(232, 72, 66), exec_active=(196, 42, 37),
+        stop=(120, 120, 128), stop_hover=(138, 138, 146), stop_active=(104, 104, 112),
+        ok=(40, 167, 69), warn=(200, 120, 0), bad=(215, 50, 40),
+        log_bg=(255, 255, 255), scrollbar=(199, 199, 204), title=(28, 28, 30),
+    ),
+    "dark": dict(
+        bg=(30, 30, 32), card=(44, 44, 46), card_inner=(38, 38, 40),
+        border=(64, 64, 68), field=(54, 54, 58), field_border=(74, 74, 80),
+        text=(245, 245, 247), muted=(152, 152, 158),
+        accent=(10, 122, 255), accent_hover=(40, 165, 255), accent_active=(0, 110, 230),
+        danger=(255, 69, 58), danger_hover=(255, 99, 90), danger_active=(220, 50, 42),
+        exec=(235, 64, 58), exec_hover=(245, 90, 84), exec_active=(210, 50, 44),
+        stop=(99, 99, 105), stop_hover=(120, 120, 126), stop_active=(86, 86, 92),
+        ok=(48, 209, 88), warn=(255, 159, 10), bad=(255, 69, 58),
+        log_bg=(38, 38, 40), scrollbar=(90, 90, 96), title=(245, 245, 247),
+    ),
 }
 
-QPushButton { background-color: #071122; border: 1px solid #1f2a37; border-radius: 8px; padding: 6px 14px; font-weight: 600; color: #e6eef8; }
-QPushButton:hover { background-color: rgba(255,255,255,0.02); }
-QPushButton#BtnExecute { background-color: #7c5cff; color: white; border: none; }
-QPushButton#BtnStop { background-color: #ff6b6b; color: white; }
-
-QPlainTextEdit { background-color: #162035; color: #e6eef8; border-radius: 10px; padding: 12px; font-family: Consolas, monospace; font-size: 13px; border: 1px solid #1f2a37; }
-QLabel#FooterLabel { color: #9ca3af; font-size: 11px; }
-
-QCheckBox { color: #e6eef8; spacing: 8px; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #1f2a37; border-radius: 4px; background: #162035; }
-QCheckBox::indicator:checked { background-color: #7c5cff; border: 1px solid #7c5cff; image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'/></svg>"); }
-
-/* ---- Global File Dialog Styling (for Non-Native Mode) ---- */
-QFileDialog, QFileDialog QWidget { background-color: #0b1020; color: #e6eef8; }
-QFileDialog QLabel { color: #e6eef8; }
-QFileDialog QLineEdit { background-color: #162035; border: 1px solid #1f2a37; }
-QFileDialog QPushButton { background-color: #162035; border: 1px solid #1f2a37; }
-QFileDialog QPushButton:hover { background-color: #374151; }
-
-/* The File List View */
-QFileDialog QTreeView, QFileDialog QListView {
-    background-color: #162035;
-    color: #e6eef8;
-    border: 1px solid #1f2a37;
-    outline: 0;
-}
-/* We do similar simplification here: rely on selection-background-color if possible, but ListView styling is explicit */
-QFileDialog QTreeView::item:hover, QFileDialog QListView::item:hover {
-    background-color: #374151;
-    color: white;
-    border: none;
-}
-QFileDialog QTreeView::item:selected, QFileDialog QListView::item:selected {
-    background-color: #6366f1;
-    color: white;
-    border: none;
-}
-
-/* Header for Details View */
-QHeaderView::section {
-    background-color: #081225;
-    color: #e6eef8;
-    padding: 4px;
-    border: 1px solid #1f2a37;
-}
-
-/* Message Box */
-QMessageBox { background-color: #0b1020; }
-QMessageBox QLabel { color: #e6eef8; }
-"""
+# Font sizes - headers are now larger
+FONT_SIZE_BASE = 14
+FONT_SIZE_TITLE = 20  # Increased for headers
+FONT_SIZE_HEADER = 18  # For section headers
+FONT_SIZE_MONO = 13
 
 
-# -------------------- Inline Fluent-like SVG icons --------------------
-ICON_FILL_COLOR = "currentcolor"
-ICONS = {
-    "close": f"""<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='{ICON_FILL_COLOR}' d='M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 0 0 5.7 7.11L10.59 12l-4.9 4.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.9a1 1 0 0 0 1.41-1.41L13.41 12l4.9-4.89a1 1 0 0 0 0-1.4z'/></svg>""",
-    "min": f"""<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect x='5' y='11' width='14' height='2' rx='1' fill='{ICON_FILL_COLOR}' /></svg>""",
-    "max": f"""<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect x='4' y='4' width='16' height='16' rx='2' fill='{ICON_FILL_COLOR}' /></svg>""",
-    "restore": f"""<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='{ICON_FILL_COLOR}' d='M7 7h10v10H7z'/></svg>""",
-    "theme": f"""<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='{ICON_FILL_COLOR}' d='M12 3a1 1 0 0 0 0 2 7 7 0 1 1-7 7 1 1 0 0 0-2 0 9 9 0 1 0 9-9z'/></svg>""",
-}
+# ==========================================================
+#  Dynamic Whisper / hardware discovery
+# ==========================================================
+_FALLBACK_LANGS = ["en", "es", "fr", "de", "it", "nl", "pt",
+                   "ru", "zh", "ja", "ko", "ar", "hi"]
+_FALLBACK_MODELS = ["tiny", "base", "small", "medium", "large", "turbo"]
+_VRAM_BY_KEYWORD = {"tiny": 1, "base": 1, "small": 2,
+                    "medium": 5, "large": 10, "turbo": 6}
 
 
-# Helper to convert inline SVG into QIcon
-def svg_to_icon(svg: str, color_hex: str = "#ffffff") -> QIcon:
+def discover_languages() -> list[str]:
     try:
-        svg_colored = svg.replace(ICON_FILL_COLOR, color_hex.lstrip("#"))
-        pix = QPixmap()
-        if pix.loadFromData(svg_colored.encode("utf-8"), "SVG"):
-            return QIcon(pix)
-        else:
-            print("Error loading SVG: Failed to parse SVG data.")
-            return QIcon()
-    except Exception as e:
-        print(f"Error loading SVG: {e}")
-        return QIcon()
+        return ["auto"] + sorted(LANGUAGES, key=lambda c: LANGUAGES[c].lower())
+    except Exception:
+        return ["auto"] + _FALLBACK_LANGS
 
 
-def ensure_qss_files():
-    system_path = Path.home() / ".local" / "bin" / "whisper_styles.qss"
-    system_path_dark = Path.home() / ".local" / "bin" / "whisper_styles_dark.qss"
-    if system_path.exists() and system_path_dark.exists():
-        return
-    
-    p_light = Path("whisper_styles.qss")
-    p_dark = Path("whisper_styles_dark.qss")
-    p_light.write_text(LIGHT_QSS)
-    p_dark.write_text(DARK_QSS)
+def language_label(code: str) -> str:
+    if code == "auto":
+        return "Auto-detect"
+    try:
+        name = LANGUAGES.get(code)
+        return f"{name.title()} ({code})" if name else code
+    except Exception:
+        return code
 
-# -------------------- PTY Process Worker --------------------
-class ProcessWorker(QThread):
-    text_out = Signal(str)
-    finished_with_code = Signal(int)
 
-    def __init__(self, cmd, cwd=None):
-        super().__init__()
-        self.cmd = cmd
-        self.cwd = cwd
-        self._master_fd = None
+def discover_models() -> list[str]:
+    try:
+        return list(whisper.available_models())
+    except Exception:
+        return list(_FALLBACK_MODELS)
+
+
+def model_vram_gb(model: str) -> int:
+    for kw, gb in _VRAM_BY_KEYWORD.items():
+        if kw in model:
+            return gb
+    return 1
+
+
+def discover_devices() -> list[tuple[str, str]]:
+    devices: list[tuple[str, str]] = []
+    if torch is not None:
+        try:
+            if torch.cuda.is_available():
+                for i in range(torch.cuda.device_count()):
+                    devices.append((f"cuda:{i}",
+                                    f"{torch.cuda.get_device_name(i)} (cuda:{i})"))
+        except Exception:
+            pass
+        try:
+            if importlib.util.find_spec("intel_extension_for_pytorch"):
+                if getattr(torch, "xpu", None) and torch.xpu.is_available():
+                    for i in range(torch.xpu.device_count()):
+                        devices.append((f"xpu:{i}",
+                                        f"{torch.xpu.get_device_name(i)} (xpu:{i})"))
+        except Exception:
+            pass
+        try:
+            if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+                devices.append(("mps", "Apple Silicon (mps)"))
+        except Exception:
+            pass
+    devices.append(("cpu", "CPU"))
+    return devices
+
+
+# =======================================================
+#  Background process worker
+# =======================================================
+class ProcessWorker(threading.Thread):
+    def __init__(self, cmd: list[str], out_queue: queue.Queue, cwd=None):
+        super().__init__(daemon=True)
+        self.cmd, self.q, self.cwd = cmd, out_queue, cwd
         self._proc: Optional[subprocess.Popen] = None
         self._stopped = False
 
-    def run(self):
-        master_fd, slave_fd = pty.openpty()
-        self._master_fd = master_fd
-        env = os.environ.copy()
-        env["PYTHONUNBUFFERED"] = "1"
-
-        try:
-            cmd = (
-                self.cmd
-                if isinstance(self.cmd, (list, tuple))
-                else shlex.split(self.cmd)
-            )
-            self._proc = subprocess.Popen(
-                cmd,
-                stdout=slave_fd,
-                stderr=slave_fd,
-                stdin=slave_fd,
-                cwd=self.cwd,
-                bufsize=0,
-                start_new_session=True,
-                env=env,
-                close_fds=True,
-            )
-            os.close(slave_fd)
-        except Exception as e:
-            try:
-                os.close(slave_fd)
-            except Exception:
-                pass
-            self.text_out.emit(f"[ERROR launching process: {e}]")
-            self.finished_with_code.emit(1)
-            if self._master_fd:
-                try:
-                    os.close(self._master_fd)
-                except Exception:
-                    pass
-            return
-
-        try:
-            while True:
-                if self._stopped:
-                    break
-                r, _, _ = select.select([self._master_fd], [], [], 0.1)
-                if self._master_fd in r:
-                    try:
-                        data = os.read(self._master_fd, 4096)
-                        if not data:
-                            break
-                        text = data.decode("utf-8", errors="replace")
-                        self.text_out.emit(text)
-                    except OSError:
-                        break
-        except Exception as e:
-            self.text_out.emit(f"[GUI Error reading output: {e}]")
-        finally:
-            if self._master_fd:
-                try:
-                    os.close(self._master_fd)
-                except Exception:
-                    pass
-
-        rc = 1
-        if self._proc:
-            try:
-                rc = self._proc.wait()
-            except Exception:
-                rc = 1
-        self.finished_with_code.emit(rc)
-
     def stop(self):
         self._stopped = True
-        if self._proc:
+        if self._proc and self._proc.poll() is None:
             try:
                 self._proc.terminate()
                 try:
@@ -291,980 +160,941 @@ class ProcessWorker(QThread):
             except Exception:
                 pass
 
+    def run(self):
+        self._run_pty() if HAVE_PTY else self._run_pipe()
 
-# -------------------- Custom Title Bar Class --------------------
-class CustomTitleBar(QFrame):
-    def __init__(self, parent=None, title="App"):
-        super().__init__(parent)
-        self.setObjectName("TitleBar")
-        self.parent = parent
-        self.drag_pos = QPoint()
+    def _emit(self, text):
+        self.q.put(("text", text))
 
-        self.setFixedHeight(36)
+    def _spawn(self, **kw) -> bool:
+        env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        try:
+            self._proc = subprocess.Popen(self.cmd, cwd=self.cwd, env=env, **kw)
+            return True
+        except Exception as e:
+            self._emit(f"[ERROR launching process: {e}]\n")
+            self.q.put(("done", 1))
+            return False
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 0, 8, 0)
-        layout.setSpacing(6)
+    def _finish(self):
+        code = 1
+        if self._proc:
+            try:
+                code = self._proc.wait()
+            except Exception:
+                code = 1
+        self.q.put(("done", code))
 
-        # Title label
-        self.label = QLabel(title)
-        self.label.setObjectName("TitleLabel")
-        layout.addWidget(self.label)
-        layout.addStretch()
+    def _run_pty(self):
+        master, slave = pty.openpty()
+        if not self._spawn(stdout=slave, stderr=slave, stdin=slave,
+                           bufsize=0, start_new_session=True, close_fds=True):
+            os.close(master)
+            os.close(slave)
+            return
+        os.close(slave)
+        try:
+            while not self._stopped:
+                if master in select.select([master], [], [], 0.1)[0]:
+                    try:
+                        data = os.read(master, 4096)
+                    except OSError:
+                        break
+                    if not data:
+                        break
+                    self._emit(data.decode("utf-8", errors="replace"))
+        finally:
+            try:
+                os.close(master)
+            except Exception:
+                pass
+        self._finish()
 
-        # Buttons
-        self.btn_theme = QPushButton()
-        self.btn_theme.setObjectName("BtnTheme")
-        self.btn_theme.setProperty("class", "TitleBtn")
-        self.btn_min = QPushButton()
-        self.btn_min.setObjectName("BtnMin")
-        self.btn_min.setProperty("class", "TitleBtn")
-        self.btn_max = QPushButton()
-        self.btn_max.setObjectName("BtnMax")
-        self.btn_max.setProperty("class", "TitleBtn")
-        self.btn_close = QPushButton()
-        self.btn_close.setObjectName("BtnClose")
-        self.btn_close.setProperty("class", "TitleBtn")
-
-        for btn in (self.btn_theme, self.btn_min, self.btn_max, self.btn_close):
-            btn.setFixedSize(36, 36)
-            layout.addWidget(btn)
-
-        # Button signals
-        self.btn_close.clicked.connect(parent.close)
-        self.btn_min.clicked.connect(parent.showMinimized)
-        self.btn_max.clicked.connect(self.toggle_max)
-        self.btn_theme.clicked.connect(self.parent.toggle_theme)
-
-    def toggle_max(self):
-        if self.parent.isMaximized():
-            self.parent.showNormal()
-            self.btn_max.setIcon(self.parent._get_icon("max"))
-            self.btn_max.setToolTip("Maximize")
-        else:
-            self.parent.showMaximized()
-            self.btn_max.setIcon(self.parent._get_icon("restore"))
-            self.btn_max.setToolTip("Restore")
-        self.btn_max.setIconSize(QSize(18, 18))
-
-    # Dragging the window
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.drag_pos = event.globalPosition().toPoint()
-            event.accept()
-
-    def mouseMoveEvent(self, event):
-        if event.buttons() & Qt.LeftButton and self.parent.isNormal():
-            diff = event.globalPosition().toPoint() - self.drag_pos
-            self.parent.move(self.parent.pos() + diff)
-            self.drag_pos = event.globalPosition().toPoint()
-            event.accept()
-
-    def mouseReleaseEvent(self, event):
-        self.drag_pos = QPoint()
-        event.accept()
+    def _run_pipe(self):
+        if not self._spawn(stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           bufsize=1, text=True):
+            return
+        try:
+            for line in self._proc.stdout:  # type: ignore[union-attr]
+                if self._stopped:
+                    break
+                self._emit(line)
+        except Exception as e:
+            self._emit(f"[GUI error reading output: {e}]\n")
+        self._finish()
 
 
-# -------------------- Main GUI --------------------
-class WhisperGUI(QWidget):
-    LANGUAGES = [
-        "auto",
-        "en",
-        "es",
-        "fr",
-        "de",
-        "it",
-        "nl",
-        "pt",
-        "ru",
-        "zh",
-        "ja",
-        "ko",
-        "ar",
-        "hi",
-    ]
+# ============================================================
+#  Main application
+# ============================================================
+class WhisperDPG:
     TASKS = ["transcribe", "translate"]
-    MODELS = ["tiny", "base", "small", "medium", "large", "turbo"]
     OUTPUT_FORMATS = ["txt", "vtt", "srt", "tsv", "json", "all"]
-    COMMON_EXTENSIONS = OUTPUT_FORMATS[:-1] + ['doc', 'docx', 'pdf', 'csv', 'mp3', 'wav', 'mp4']
+    STRIP_EXTS = OUTPUT_FORMATS[:-1] + ["doc", "docx", "pdf", "csv",
+                                        "mp3", "wav", "mp4"]
+    WARNING_KEYWORDS = ("UserWarning", "FutureWarning", "DeprecationWarning",
+                        "FP16 is not supported", "Performing inference on CPU")
+    SETTINGS_PATH = Path.home() / ".config" / "whisper-gui" / "settings_dpg.ini"
+    DEFAULT_OUTPUT_DIR = Path.home() / "Whisper-Transcripts"
+    MAX_LOG_CHARS = 200_000
 
-    WARNING_KEYWORDS = [
-        "UserWarning",
-        "FutureWarning",
-        "DeprecationWarning",
-        "FP16 is not supported",
-        "Performing inference on CPU",
-        "tqdm" # often creates messy progress bars in text output
-    ]
+    # Window defaults. Card heights are computed dynamically on resize (see
+    # _relayout); these are only the *minimum* heights a card may shrink to.
+    VIEWPORT_W = 960
+    VIEWPORT_H = 900
+    COL_W = 280
+    LABEL_GAP = 48
+    MIN_CONFIG = 80
+    MIN_OPTIONS = 250
+    MIN_CONTROL = 116
+    MIN_OUTPUT = 120
 
     def __init__(self):
-        super().__init__()
-        self.setWindowTitle("Whisper GUI")
-        self.setWindowFlag(Qt.FramelessWindowHint)
-        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.languages = discover_languages()
+        self.lang_labels = [language_label(c) for c in self.languages]
+        self._lang_by_label = dict(zip(self.lang_labels, self.languages))
+        self.models = discover_models()
+        self.devices = discover_devices()
+        self.device_labels = [d[1] for d in self.devices]
+        self._device_by_label = {lbl: did for did, lbl in self.devices}
 
-        # ---------------- Hardware Detection Strategy ----------------
-        self.available_devices = []
-        
-        # 1. NVIDIA / AMD (via ROCm) Detection
-        try:
-            if torch.cuda.is_available():
-                count = torch.cuda.device_count()
-                for i in range(count):
-                    name = torch.cuda.get_device_name(i)
-                    self.available_devices.append((f"cuda:{i}", f"{name} (cuda:{i})"))
-        except Exception as e:
-            print(f"Error checking CUDA: {e}")
-            pass
-        
-        # 2. Intel ARC / iGPU (via IPEX)
-        try:
-            import importlib.util
-            # Check if the package exists without actually importing it yet
-            if importlib.util.find_spec("intel_extension_for_pytorch") is not None:
-                try:
-                    import intel_extension_for_pytorch
-                
-                    # Now check if the hardware is actually available
-                    if hasattr(torch, 'xpu') and torch.xpu.is_available():
-                        count = torch.xpu.device_count()
-                        for i in range(count):
-                            name = torch.xpu.get_device_name(i)
-                            self.available_devices.append((f"xpu:{i}", f"{name} (xpu:{i})"))
-                except Exception:
-                    # Suppress IPEX errors (e.g., version mismatch) so the GUI doesn't crash for NVIDIA users
-                    pass
-        except Exception as e:
-            print(f"Error checking XPU: {e}")
-            # Silently pass general check errors
-            pass
-
-        # 3. Apple Silicon (MPS)
-        try:
-            if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-                self.available_devices.append(("mps", "Apple Silicon (mps)"))
-        except Exception as e:
-            print(f"Error checking MPS: {e}")
-            pass
-
-        self.available_devices.append(("cpu", "CPU"))
-        # --------------------------------------------------------
-
-        self.resize(900, 800)
-        self.setMinimumSize(850, 700)
-
-        ensure_qss_files()
-
-        self.settings = QSettings("whisper-gui", "whisper-gui")
-        if not self.settings.value("theme"):
-            self.settings.setValue("theme", "light")
-        self.current_theme = self.settings.value("theme", "light")
-
+        self.theme = "light"
         self.worker: Optional[ProcessWorker] = None
-        self.custom_output_name: Optional[str] = None # Stores cleaned custom name for post-processing
+        self.out_q: queue.Queue = queue.Queue()
+        self.custom_name: Optional[str] = None
+        self.log_clean: list[str] = []
+        self.log_warnings: list[str] = []
+        self.live_buf: list[str] = []
 
-        # Logs for separate handling
-        self.log_clean: List[str] = []
-        self.log_warnings: List[str] = []
-        
-        # VRAM requirements (GB)
-        self.MODEL_VRAM = {
-            "tiny": 1,
-            "base": 1,
-            "small": 2,
-            "medium": 5,
-            "large": 10,
-            "turbo": 6,
-        }
-        
-        self._build_ui()
-        self._load_settings()
-        self.apply_styles(first=True)
-        self._apply_shadow()
-        self._fade_in()
+        self._themes: dict[str, int] = {}
+        self._fonts: dict[str, int] = {}
+        self._muted_tags: list[str] = []
+        self._title_tags: list[str] = []
+        self._card_tags: list[str] = []
 
-    def bold_text(self, text):
-        """Wraps text in HTML bold tags (<b>) for display in QMessageBox."""
-        return "<b>" + text + "</b>"
+    # =====================================================================
+    #  Build
+    # =====================================================================
+    def build(self):
+        dpg.create_context()
+        self._load_fonts()
+        self._build_themes()
+        self._build_main_window()
+        dpg.create_viewport(title="Whisper GUI", width=self.VIEWPORT_W,
+                            height=self.VIEWPORT_H, min_width=860, min_height=720)
+        dpg.setup_dearpygui()
+        dpg.set_primary_window("primary", True)
+        if self._fonts.get("base"):
+            dpg.bind_font(self._fonts["base"])
+        self._apply_theme()
+        dpg.set_viewport_resize_callback(self._relayout)
+        dpg.set_frame_callback(1, self._on_frame)
+        dpg.show_viewport()
+        self._relayout()
 
-    def toggle_theme(self):
-        self.current_theme = "dark" if self.current_theme == "light" else "light"
-        self.settings.setValue("theme", self.current_theme)
-        self.apply_styles()
+    # ---- system fonts ------------------------------------------------------ #
+    def _find_system_font(self, style: str) -> Optional[str]:
+        """Return path to a system font file. style = 'regular', 'bold', or 'mono'."""
+        system = platform.system()
 
-    def _get_icon_color(self):
-        return "#475569" if self.current_theme == "light" else "#e6eef8"
+        # ---- Windows ----
+        if system == "Windows":
+            fonts_dir = Path("C:/Windows/Fonts")
+            if style == "regular":
+                candidates = ["segoeui.ttf", "arial.ttf", "calibri.ttf"]
+            elif style == "bold":
+                candidates = ["segoeuib.ttf", "arialbd.ttf", "calibrib.ttf"]
+            else:  # mono
+                candidates = ["consola.ttf", "cour.ttf", "lucon.ttf"]
+            for cand in candidates:
+                p = fonts_dir / cand
+                if p.exists():
+                    return str(p)
 
-    def _get_icon(self, name):
-        svg = ICONS.get(name)
-        if name == "theme":
-            return None
-        if svg:
-            color = self._get_icon_color()
-            return svg_to_icon(svg, color)
+        # ---- macOS ----
+        elif system == "Darwin":
+            if style == "regular":
+                candidates = ["/System/Library/Fonts/SFNS.ttf",
+                              "/System/Library/Fonts/Helvetica.ttc",
+                              "/Library/Fonts/Arial.ttf"]
+            elif style == "bold":
+                candidates = ["/System/Library/Fonts/SFNS.ttf",  # same file, but DPG will render as is
+                              "/System/Library/Fonts/Helvetica.ttc",
+                              "/Library/Fonts/Arial Bold.ttf"]
+            else:  # mono
+                candidates = ["/System/Library/Fonts/SFNSMono.ttf",
+                              "/System/Library/Fonts/Menlo.ttc"]
+            for p in candidates:
+                if Path(p).exists():
+                    return p
+
+        # ---- Linux (no external commands, just common paths) ----
+        else:  # Linux & others
+            system_font_path = "/usr/share/fonts"
+            if style == "regular":
+                candidates = [f"{system_font_path}/TTF/{f}" for f in ("DejaVuSans.ttf", "LiberationSans-Regular.ttf", "NotoSans-Regular.ttf")] + \
+             [f"/usr/share/fonts/{d}/{f}" for d,f in [("dejavu","DejaVuSans.ttf"), ("liberation","LiberationSans-Regular.ttf"), ("noto","NotoSans-Regular.ttf")]]
+            elif style == "bold":
+                candidates = [f"{system_font_path}/TTF/{f}" for f in ("DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "NotoSans-Bold.ttf")] + \
+             [f"/usr/share/fonts/{d}/{f}" for d,f in [("dejavu","DejaVuSans-Bold.ttf"), ("liberation","LiberationSans-Bold.ttf"), ("noto","NotoSans-Bold.ttf")]]
+            else:  # mono
+                candidates = [f"{system_font_path}/TTF/{f}" for f in ("DejaVuSansMono.ttf", "LiberationMono-Regular.ttf")] + \
+             [f"/usr/share/fonts/{d}/{f}" for d,f in [("dejavu","DejaVuSansMono.ttf"), ("liberation","LiberationMono-Regular.ttf")]]
+            for p in candidates:
+                if Path(p).exists():
+                    return p
+
         return None
 
-    def apply_styles(self, first=False):
-        fname = (
-            "whisper_styles.qss"
-            if self.current_theme == "light"
-            else "whisper_styles_dark.qss"
-        )
-        css = ""
-        try:
-            if first:
-                ensure_qss_files()
-            css = Path(fname).read_text()
-        except Exception:
-            css = LIGHT_QSS if self.current_theme == "light" else DARK_QSS
-        self.setStyleSheet(css)
+    # ---- fonts using pyfonts ------------------------------------------- #
+    def _load_fonts(self):
+        """Load system sans-serif fonts for cross‑platform bold headers.
+        Falls back to DPG's default font if nothing is found."""
+        with dpg.font_registry():
+            # Try to find a regular sans-serif font
+            regular_path = self._find_system_font("regular")
+            # Try to find a bold variant (separate file)
+            bold_path = self._find_system_font("bold")
 
-        if hasattr(self, "title_bar"):
-            self.title_bar.btn_theme.setText(
-                "🌙" if self.current_theme == "dark" else "☀️"
-            )
-            self.title_bar.btn_theme.setToolTip("Toggle Theme")
-
-            for name, btn in [
-                ("close", self.title_bar.btn_close),
-                ("min", self.title_bar.btn_min),
-                ("max", self.title_bar.btn_max),
-            ]:
-                icon = self._get_icon(name)
-                if icon:
-                    btn.setIcon(icon)
-                    btn.setIconSize(QSize(18, 18))
-
-            if self.isMaximized():
-                self.title_bar.btn_max.setIcon(self._get_icon("restore"))
-            else:
-                self.title_bar.btn_max.setIcon(self._get_icon("max"))
-
-    def _apply_shadow(self):
-        effect = QGraphicsDropShadowEffect(self)
-        effect.setBlurRadius(30)
-        effect.setColor(QColor(0, 0, 0, 80))
-        effect.setOffset(0, 8)
-        self.window_frame.setGraphicsEffect(effect)
-
-    def _fade_in(self):
-        self.setWindowOpacity(0.0)
-        anim = QPropertyAnimation(self, b"windowOpacity", self)
-        anim.setDuration(350)
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.start()
-        self._anim = anim
-
-    def _build_ui(self):
-        container = QVBoxLayout(self)
-        container.setContentsMargins(0, 0, 0, 0)
-
-        self.window_frame = QFrame(self)
-        self.window_frame.setObjectName("MainWindow")
-        container.addWidget(self.window_frame)
-
-        main = QVBoxLayout(self.window_frame)
-        main.setContentsMargins(0, 0, 0, 0)
-        main.setSpacing(0)
-
-        self.title_bar = CustomTitleBar(self, title="Whisper GUI")
-        main.addWidget(self.title_bar)
-
-        content_widget = QWidget()
-        content = QVBoxLayout(content_widget)
-        content.setContentsMargins(14, 14, 14, 14)
-        content.setSpacing(10)
-
-        exe_box = QGroupBox("Configuration")
-        exe_box.setStyleSheet("QGroupBox::title { font-weight: bold; }")
-        exe_layout = QHBoxLayout()
-        exe_layout.setSpacing(6)
-        exe_layout.addWidget(QLabel("Executable:"))
-        self.exe_path_input = QLineEdit()
-        self.exe_path_input.setPlaceholderText("Path to whisper executable")
-        exe_layout.addWidget(self.exe_path_input)
-        exe_browse = QPushButton("Browse")
-        exe_browse.clicked.connect(self.browse_executable)
-        exe_guess = QPushButton("Auto-detect (PATH)")
-        exe_guess.clicked.connect(self.autodetect)
-        exe_layout.addWidget(exe_browse)
-        exe_layout.addWidget(exe_guess)
-        exe_box.setLayout(exe_layout)
-        content.addWidget(exe_box)
-
-        opts_box = QGroupBox("Transcription Options")
-        opts_box.setStyleSheet("QGroupBox::title { font-weight: bold; }")
-        opts_grid = QGridLayout()
-        opts_grid.setSpacing(6)
-        
-        opts_grid.setColumnStretch(1, 10)
-        opts_grid.setColumnStretch(3, 10)
-
-        l_audio = QLabel("Input File:")
-        l_out = QLabel("Output Dir:")
-        l_lang = QLabel("Language:")
-        l_task = QLabel("Task:")
-        l_model = QLabel("Model:")
-        l_fmt = QLabel("Format:")
-        l_extra = QLabel("Extra CLI Args:")
-        l_device = QLabel("Device:")
-        
-        l_out_name = QLabel("Output Filename:")
-        self.out_name_input = QLineEdit()
-        self.out_name_input.setPlaceholderText("Leave empty to use input filename (default)")
-        self.out_name_input.setToolTip("Optional. If provided, the output file(s) will be renamed to this name.")
-
-        self.lang_combo = QComboBox()
-        self.lang_combo.addItems(self.LANGUAGES)
-        self.task_combo = QComboBox()
-        self.task_combo.addItems(self.TASKS)
-        self.model_combo = QComboBox()
-        self.model_combo.addItems(self.MODELS)
-        self.format_combo = QComboBox()
-        self.format_combo.addItems(self.OUTPUT_FORMATS)
-
-        self.vram_status = QLabel("")
-        self.vram_status.setStyleSheet("font-weight: bold;")
-
-        self.out_dir_input = QLineEdit()
-        out_b = QPushButton("Browse")
-        out_b.clicked.connect(self.browse_output_dir)
-        out_h = QHBoxLayout()
-        out_h.addWidget(self.out_dir_input)
-        out_h.addWidget(out_b)
-
-        self.audio_input = QLineEdit()
-        audio_b = QPushButton("Pick File")
-        audio_b.clicked.connect(self.browse_audio_file)
-        audio_h = QHBoxLayout()
-        audio_h.addWidget(self.audio_input)
-        audio_h.addWidget(audio_b)
-
-        self.extra_args = QLineEdit()
-        self.extra_args.setPlaceholderText(
-            "Free form arguments (e.g. --temperature 0.0)"
-        )
-        
-        self.device_combo = QComboBox()
-        for device_id, display_name in self.available_devices:
-            self.device_combo.addItem(display_name, device_id)
-        self.device_combo.setToolTip("Select GPU or CPU for inference")
-
-        # =======================================================
-        # LAYOUT: 
-        # Row 0: Input File (Spans 3 columns)
-        # Row 1: Output Dir (Spans 3 columns)
-        # Row 2: Output Filename (Spans 3 columns)
-        # Row 3: Task | Language
-        # Row 4: Model | Format
-        # Row 5: Device | VRAM Status
-        # Row 6: Extra CLI Args (Spans 3 columns)
-        # =======================================================
-        
-        # Row 0: Input File
-        opts_grid.addWidget(l_audio, 0, 0)
-        opts_grid.addLayout(audio_h, 0, 1, 1, 3) # Span 3 columns (1, 2, 3)
-
-        # Row 1: Output Dir
-        opts_grid.addWidget(l_out, 1, 0)
-        opts_grid.addLayout(out_h, 1, 1, 1, 3) # Span 3 columns (1, 2, 3)
-        
-        # Row 2: Output Filename
-        opts_grid.addWidget(l_out_name, 2, 0)
-        opts_grid.addWidget(self.out_name_input, 2, 1, 1, 3) # Span 3 columns (1, 2, 3)
-
-        # Row 3: Task | Language (Symmetrical)
-        opts_grid.addWidget(l_task, 3, 0)
-        opts_grid.addWidget(self.task_combo, 3, 1)
-        opts_grid.addWidget(l_lang, 3, 2)
-        opts_grid.addWidget(self.lang_combo, 3, 3)
-
-        # Row 4: Model | Format (Symmetrical)
-        opts_grid.addWidget(l_model, 4, 0)
-        opts_grid.addWidget(self.model_combo, 4, 1)
-        opts_grid.addWidget(l_fmt, 4, 2)
-        opts_grid.addWidget(self.format_combo, 4, 3)
-        
-        # Row 5: Device | VRAM Status (Symmetrical Grouping)
-        opts_grid.addWidget(l_device, 5, 0)
-        opts_grid.addWidget(self.device_combo, 5, 1)
-        
-        # Use an inner QHBoxLayout for the VRAM status label to control its stretching
-        vram_h = QHBoxLayout()
-        vram_h.addWidget(self.vram_status)
-        vram_h.addStretch() 
-        # Place the VRAM status group in columns 2-3 (Label/Status | Stretch)
-        opts_grid.addLayout(vram_h, 5, 2, 1, 2) 
-
-        # Row 6: Extra CLI Args
-        opts_grid.addWidget(l_extra, 6, 0)
-        opts_grid.addWidget(self.extra_args, 6, 1, 1, 3) 
-
-        opts_box.setLayout(opts_grid)
-        content.addWidget(opts_box)
-
-        cmd_box = QGroupBox("Control")
-        cmd_box.setStyleSheet("QGroupBox::title { font-weight: bold; }")
-        cmd_layout = QVBoxLayout()
-        top_h = QHBoxLayout()
-        self.show_cmd_btn = QPushButton("Show Full Command")
-        self.show_cmd_btn.clicked.connect(self.update_command_preview)
-        top_h.addWidget(self.show_cmd_btn)
-        top_h.addStretch()
-        cmd_layout.addLayout(top_h)
-
-        self.cmd_preview = QPlainTextEdit()
-        self.cmd_preview.setReadOnly(True)
-        self.cmd_preview.setFixedHeight(96)
-        cmd_layout.addWidget(self.cmd_preview)
-
-        btn_h = QHBoxLayout()
-        self.run_btn = QPushButton("EXECUTE")
-        self.run_btn.setObjectName("BtnExecute")
-        self.run_btn.clicked.connect(self.on_execute)
-        self.stop_btn = QPushButton("STOP")
-        self.stop_btn.setObjectName("BtnStop")
-        self.stop_btn.clicked.connect(self.on_stop)
-        self.stop_btn.setEnabled(False)
-        btn_h.addWidget(self.run_btn)
-        btn_h.addWidget(self.stop_btn)
-        cmd_layout.addLayout(btn_h)
-        cmd_box.setLayout(cmd_layout)
-        content.addWidget(cmd_box)
-
-        live_box = QGroupBox("Live Output")
-        live_box.setStyleSheet("QGroupBox::title { font-weight: bold; }")
-        live_layout = QVBoxLayout()
-        self.live_display = QPlainTextEdit()
-        self.live_display.setReadOnly(True)
-        live_layout.addWidget(self.live_display)
-        copy_h = QHBoxLayout()
-        self.copy_btn = QPushButton("Copy to Clipboard")
-        self.copy_btn.clicked.connect(self.copy_to_clipboard)
-        clear_btn = QPushButton("Clear Log")
-        clear_btn.clicked.connect(self.live_display.clear)
-        copy_h.addWidget(self.copy_btn)
-        copy_h.addWidget(clear_btn)
-        live_layout.addLayout(copy_h)
-        live_box.setLayout(live_layout)
-        content.addWidget(live_box, 1)
-
-        footer = QLabel(" Select whisper executable, configure options, and execute.", objectName="FooterLabel") 
-        content.addWidget(footer)
-
-        main.addWidget(content_widget)
-
-    def _load_settings(self):
-        self.exe_path_input.setText(self.settings.value("exe_path", ""))
-        self.out_dir_input.setText(self.settings.value("out_dir", ""))
-        self.audio_input.setText(self.settings.value("audio_file", ""))
-        self.extra_args.setText(self.settings.value("extra_args", ""))
-        
-        # Load new setting
-        self.out_name_input.setText(self.settings.value("output_filename", ""))
-        
-        model = self.settings.value("model", "medium")
-        if model in self.MODELS:
-            self.model_combo.setCurrentText(model)
-        lang = self.settings.value("language", "auto")
-        if lang in self.LANGUAGES:
-            self.lang_combo.setCurrentText(lang)
-        task = self.settings.value("task", "transcribe")
-        if task in self.TASKS:
-            self.task_combo.setCurrentText(task)
-        fmt = self.settings.value("output_format", "txt")
-        if fmt in self.OUTPUT_FORMATS:
-            self.format_combo.setCurrentText(fmt)
-
-        saved_device_name = self.settings.value("device_text", "")
-        index = self.device_combo.findText(saved_device_name)
-        if index != -1:
-            self.device_combo.setCurrentIndex(index)
-        else:
-            self.device_combo.setCurrentIndex(0) 
-
-    def _save_settings(self):
-        self.settings.setValue("exe_path", self.exe_path_input.text())
-        self.settings.setValue("out_dir", self.out_dir_input.text())
-        self.settings.setValue("audio_file", self.audio_input.text())
-        self.settings.setValue("extra_args", self.extra_args.text())
-        self.settings.setValue("model", self.model_combo.currentText())
-        self.settings.setValue("language", self.lang_combo.currentText())
-        self.settings.setValue("task", self.task_combo.currentText())
-        self.settings.setValue("output_format", self.format_combo.currentText())
-        self.settings.setValue("device_text", self.device_combo.currentText())
-        
-        # Save new setting
-        self.settings.setValue("output_filename", self.out_name_input.text())
-        
-    def _clean_filename(self, filename: str) -> str:
-        """Strips common file extensions from a filename."""
-        if not filename:
-            return ""
-        
-        name = filename
-        for ext in self.COMMON_EXTENSIONS:
-            if name.lower().endswith(f".{ext}"):
-                # Recursively check case where user inputs "file.txt.srt"
-                return self._clean_filename(name[:-len(f".{ext}")]) 
-        return name
-
-    def _rename_output_files(self):
-        """
-        Renames the output files generated by whisper from the audio base name
-        to the user's custom name.
-        """
-        # 1. Get necessary paths and names
-        audio_path = Path(self.audio_input.text().strip())
-        output_dir = Path(self.out_dir_input.text().strip() or audio_path.parent)
-        custom_name = self.custom_output_name # Already cleaned
-        
-        if not custom_name or not audio_path.exists():
-            return # Should not happen if called correctly
-
-        # Whisper output base name is the input file name without extension
-        original_base_name = audio_path.stem
-
-        # Determine which formats were generated
-        formats_to_check = [self.format_combo.currentText()]
-        if self.format_combo.currentText() == "all":
-            formats_to_check = [f for f in self.OUTPUT_FORMATS if f != "all"]
-        
-        # 2. Perform renaming
-        renamed_files = []
-        for fmt in formats_to_check:
-            original_file = output_dir / f"{original_base_name}.{fmt}"
-            target_file = output_dir / f"{custom_name}.{fmt}"
-            
-            if original_file.exists():
+            if regular_path:
                 try:
-                    # Delete existing target file first to prevent [WinError 183] on Windows 
-                    # and ensure a clean rename operation.
-                    if target_file.exists():
-                        target_file.unlink() 
-                    
-                    original_file.rename(target_file)
-                    renamed_files.append(target_file.name)
+                    self._fonts["base"] = dpg.add_font(regular_path, FONT_SIZE_BASE)
+                    # If a bold font exists, use it; otherwise reuse the regular font
+                    bold_font_path = bold_path if bold_path else regular_path
+                    self._fonts["bold"] = dpg.add_font(bold_font_path, FONT_SIZE_BASE)
+                    self._fonts["header"] = dpg.add_font(bold_font_path, FONT_SIZE_HEADER)
+                    self._fonts["title"] = dpg.add_font(bold_font_path, FONT_SIZE_TITLE)
+
+                    # Monospace font
+                    mono_path = self._find_system_font("mono")
+                    if mono_path:
+                        self._fonts["mono"] = dpg.add_font(mono_path, FONT_SIZE_MONO)
+                    else:
+                        self._fonts["mono"] = self._fonts["base"]
+                    return
                 except Exception as e:
-                    self.append_live(f"\n[WARNING: Failed to rename {original_file.name} to {target_file.name}: {e}]")
+                    print(f"Font loading error: {e}")
 
-        if renamed_files:
-            self.append_live(f"\n[Successfully renamed output files: {', '.join(renamed_files)}]")
+        # Fallback: Dear PyGui's default font
+        print("No system font found – using Dear PyGui default font")
+        self._fonts["base"] = None
+        self._fonts["bold"] = None
+        self._fonts["header"] = None
+        self._fonts["title"] = None
+        self._fonts["mono"] = None
+    
+    # ---- themes -------------------------------------------------------- #
+    def _build_themes(self):
+        for name, p in PALETTES.items():
+            with dpg.theme() as theme:
+                with dpg.theme_component(dpg.mvAll):
+                    C, S = dpg.add_theme_color, dpg.add_theme_style
+                    C(dpg.mvThemeCol_WindowBg, p["bg"])
+                    C(dpg.mvThemeCol_ChildBg, p["card"])
+                    C(dpg.mvThemeCol_PopupBg, p["card"])
+                    C(dpg.mvThemeCol_Border, p["border"])
+                    C(dpg.mvThemeCol_Text, p["text"])
+                    C(dpg.mvThemeCol_TextDisabled, p["muted"])
+                    C(dpg.mvThemeCol_FrameBg, p["field"])
+                    C(dpg.mvThemeCol_FrameBgHovered, p["field"])
+                    C(dpg.mvThemeCol_FrameBgActive, p["field"])
+                    C(dpg.mvThemeCol_Button, p["accent"])
+                    C(dpg.mvThemeCol_ButtonHovered, p["accent_hover"])
+                    C(dpg.mvThemeCol_ButtonActive, p["accent_active"])
+                    C(dpg.mvThemeCol_Header, p["accent"])
+                    C(dpg.mvThemeCol_HeaderHovered, p["accent_hover"])
+                    C(dpg.mvThemeCol_HeaderActive, p["accent_active"])
+                    C(dpg.mvThemeCol_CheckMark, p["accent"])
+                    C(dpg.mvThemeCol_Separator, p["border"])
+                    C(dpg.mvThemeCol_ScrollbarBg, p["card"])
+                    C(dpg.mvThemeCol_ScrollbarGrab, p["scrollbar"])
+                    C(dpg.mvThemeCol_ScrollbarGrabHovered, p["muted"])
+                    C(dpg.mvThemeCol_TitleBg, p["bg"])
+                    C(dpg.mvThemeCol_TitleBgActive, p["bg"])
+                    S(dpg.mvStyleVar_FrameRounding, 6)
+                    S(dpg.mvStyleVar_ChildRounding, 10)
+                    S(dpg.mvStyleVar_WindowRounding, 10)
+                    S(dpg.mvStyleVar_PopupRounding, 10)
+                    S(dpg.mvStyleVar_GrabRounding, 6)
+                    S(dpg.mvStyleVar_ScrollbarRounding, 8)
+                    S(dpg.mvStyleVar_FramePadding, 10, 5)
+                    S(dpg.mvStyleVar_WindowPadding, 14, 11)
+                    S(dpg.mvStyleVar_ItemSpacing, 9, 6)
+                    S(dpg.mvStyleVar_ItemInnerSpacing, 7, 4)
+                    S(dpg.mvStyleVar_ChildBorderSize, 1)
+                    S(dpg.mvStyleVar_FrameBorderSize, 1)
+            self._themes[name] = theme
 
-    def get_device_vram(self, device_id):
-        """Returns total VRAM (GB) for a CUDA device, otherwise None."""
-        if not device_id.startswith("cuda"):
-            return None
-        try:
-            idx = int(device_id.split(":")[1])
-            props = torch.cuda.get_device_properties(idx)
-            # Return VRAM in GB
-            return props.total_memory / 1024**3
-        except Exception:
-            # Catch errors if torch is not installed or device is unavailable
-            return None
+        self._themes["btn_exec"] = dpg.add_theme()
+        self._themes["btn_stop"] = dpg.add_theme()
+        self._themes["btn_accent"] = dpg.add_theme()
+        self._themes["card"] = dpg.add_theme()
 
-    def update_vram_status(self):
-        """Updates UI label and tooltip when model/device changes."""
-        model = self.model_combo.currentText()
-        device_id = self.device_combo.currentData()
+    def _rebuild_dynamic_themes(self):
+        p = PALETTES[self.theme]
+        for key, base, hov, act in (
+                ("btn_exec", "exec", "exec_hover", "exec_active"),
+                ("btn_stop", "stop", "stop_hover", "stop_active"),
+                ("btn_accent", "accent", "accent_hover", "accent_active")):
+            dpg.delete_item(self._themes[key], children_only=True)
+            with dpg.theme_component(dpg.mvButton, parent=self._themes[key]):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, p[base])
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, p[hov])
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, p[act])
+                dpg.add_theme_color(dpg.mvThemeCol_Text, (255, 255, 255))
+                dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 7)
+        dpg.delete_item(self._themes["card"], children_only=True)
+        with dpg.theme_component(dpg.mvChildWindow, parent=self._themes["card"]):
+            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, p["card"])
+            dpg.add_theme_color(dpg.mvThemeCol_Border, p["border"])
+            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 14, 11)
+            dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 10)
 
-        req = self.MODEL_VRAM.get(model, 1)
-        vram = self.get_device_vram(device_id)
+    def _apply_theme(self):
+        self._rebuild_dynamic_themes()
+        dpg.bind_theme(self._themes[self.theme])
+        if dpg.does_item_exist("run_btn"):
+            dpg.bind_item_theme("run_btn", self._themes["btn_exec"])
+            dpg.bind_item_theme("stop_btn", self._themes["btn_stop"])
+        for tag in self._card_tags:
+            if dpg.does_item_exist(tag):
+                dpg.bind_item_theme(tag, self._themes["card"])
+        p = PALETTES[self.theme]
+        for tag in self._muted_tags:
+            if dpg.does_item_exist(tag):
+                dpg.configure_item(tag, color=p["muted"])
+        for tag in self._title_tags:
+            if dpg.does_item_exist(tag):
+                dpg.configure_item(tag, color=p["title"])
+        self._refresh_vram()
 
-        # CPU / MPS / XPU: no VRAM limit
-        if device_id == "cpu": # or device_id == "mps" or device_id.startswith("xpu"):
-            self.vram_status.setText("✓ Using CPU — no VRAM limits")
-            self.vram_status.setStyleSheet("color: green; font-weight: bold;")
-            self.vram_status.setToolTip("CPU/MPS/XPU device selected. VRAM checking is not applicable.")
+    def toggle_theme(self):
+        self.theme = "dark" if self.theme == "light" else "light"
+        self._apply_theme()
+
+    # ---- small UI helpers ---------------------------------------------- #
+    def _header(self, text: str):
+        """A bold section heading with larger font."""
+        tag = dpg.generate_uuid()
+        dpg.add_text(text, tag=tag, color=PALETTES[self.theme]["title"])
+        # Use header font (bold, larger size)
+        if self._fonts.get("header"):
+            dpg.bind_item_font(tag, self._fonts["header"])
+        elif self._fonts.get("bold"):
+            dpg.bind_item_font(tag, self._fonts["bold"])
+        self._title_tags.append(tag)
+
+    def _caption(self, text: str):
+        """A small secondary (muted) caption above a control."""
+        tag = dpg.generate_uuid()
+        dpg.add_text(text, tag=tag, color=PALETTES[self.theme]["muted"])
+        self._muted_tags.append(tag)
+
+    def _card(self, name: str, height: int):
+        """A panel whose height is managed dynamically. Scrollbar appears only
+        when the content genuinely overflows (no_scrollbar=False)."""
+        self._card_tags.append(name)
+        return dpg.child_window(height=height, border=True, tag=name,
+                                autosize_x=True, no_scrollbar=False)
+
+    # ---- layout -------------------------------------------------------- #
+    def _build_main_window(self):
+        with dpg.window(tag="primary", no_scrollbar=True, no_scroll_with_mouse=True):
+            # Title bar row: title on the left, theme toggle pinned to the right.
+            with dpg.group(horizontal=True, tag="titlebar"):
+                t = dpg.generate_uuid()
+                dpg.add_text("Whisper GUI", tag=t, color=PALETTES[self.theme]["title"])
+                # Use title font (largest, bold)
+                if self._fonts.get("title"):
+                    dpg.bind_item_font(t, self._fonts["title"])
+                elif self._fonts.get("bold"):
+                    dpg.bind_item_font(t, self._fonts["bold"])
+                self._title_tags.append(t)
+                dpg.add_spacer(tag="title_spacer", width=800)
+                dpg.add_button(label="Toggle theme", callback=self.toggle_theme,
+                               width=130)
+
+            # ---- Configuration ---- #
+            self._header("Configuration")
+            with self._card("card_config", self.MIN_CONFIG):
+                self._caption("Whisper executable")
+                with dpg.group(horizontal=True):
+                    dpg.add_input_text(tag="exe", hint="Path to whisper executable",
+                                       width=-250)
+                    dpg.add_button(label="Browse", width=105,
+                                   callback=lambda: self._open_file("exe"))
+                    dpg.add_button(label="Auto-detect", width=115,
+                                   callback=self.autodetect)
+
+            # ---- Transcription Options ---- #
+            self._header("Transcription Options")
+            with self._card("card_options", self.MIN_OPTIONS):
+                with dpg.group(horizontal=True):
+                    with dpg.group():
+                        self._caption("Input file")
+                        with dpg.group(horizontal=True):
+                            dpg.add_input_text(tag="audio", width=-122)
+                            dpg.add_button(label="Pick File", width=105,
+                                           callback=lambda: self._open_file("audio", media=True))
+                self._caption("Output directory")
+                with dpg.group(horizontal=True):
+                    dpg.add_input_text(tag="outdir", width=-122,
+                                       hint="Blank = default (input folder, else ~/Whisper-Transcripts)")
+                    dpg.add_button(label="Browse", width=105, callback=self._open_dir)
+                self._caption("Output filename")
+                dpg.add_input_text(tag="outname", width=-122,
+                                   hint="Leave empty to use input filename (default)")
+                dpg.add_spacer(height=2)
+                with dpg.group(horizontal=True):
+                    with dpg.group():
+                        self._caption("Task")
+                        dpg.add_combo(self.TASKS, tag="task",
+                                      default_value="transcribe", width=self.COL_W)
+                    dpg.add_spacer(width=self.LABEL_GAP)
+                    with dpg.group():
+                        self._caption("Language")
+                        dpg.add_combo(self.lang_labels, tag="language",
+                                      default_value=self.lang_labels[0], width=self.COL_W)
+                with dpg.group(horizontal=True):
+                    with dpg.group():
+                        self._caption("Model")
+                        dpg.add_combo(self.models, tag="model",
+                                      default_value=self._default_model(),
+                                      width=self.COL_W, callback=self._refresh_vram)
+                    dpg.add_spacer(width=self.LABEL_GAP)
+                    with dpg.group():
+                        self._caption("Output format")
+                        dpg.add_combo(self.OUTPUT_FORMATS, tag="format",
+                                      default_value="txt", width=self.COL_W)
+                with dpg.group(horizontal=True):
+                    with dpg.group():
+                        self._caption("Device")
+                        dpg.add_combo(self.device_labels, tag="device",
+                                      default_value=self.device_labels[0],
+                                      width=self.COL_W, callback=self._refresh_vram)
+                    dpg.add_spacer(width=self.LABEL_GAP)
+                    with dpg.group():
+                        self._caption("VRAM check")
+                        dpg.add_text("", tag="vram_status")
+                dpg.add_spacer(height=2)
+                self._caption("Extra CLI arguments")
+                dpg.add_input_text(tag="extra", width=-1,
+                                   hint="e.g. --temperature 0.0 --word_timestamps True")
+
+            # ---- Control ---- #
+            self._header("Control")
+            with self._card("card_control", self.MIN_CONTROL):
+                with dpg.group(horizontal=True):
+                    dpg.add_button(label="Show Full Command",
+                                   callback=self.update_preview, width=180)
+                    dpg.add_input_text(tag="preview", readonly=True, width=-1)
+                dpg.add_spacer(height=2)
+                with dpg.group(horizontal=True):
+                    dpg.add_button(label="EXECUTE", tag="run_btn",
+                                   callback=self.on_execute, width=-150, height=38)
+                    dpg.add_button(label="STOP", tag="stop_btn",
+                                   callback=self.on_stop, width=140, height=38,
+                                   enabled=False)
+
+            # ---- Live Output ---- #
+            self._header("Live Output")
+            with self._card("card_output", self.MIN_OUTPUT):
+                live = dpg.add_input_text(tag="live", multiline=True, readonly=True,
+                                          width=-1, height=-36)
+                if self._fonts.get("mono"):
+                    dpg.bind_item_font(live, self._fonts["mono"])
+                with dpg.group(horizontal=True):
+                    dpg.add_button(label="Copy to Clipboard", width=170,
+                                   callback=self.copy_clipboard)
+                    dpg.add_button(label="Clear Log", width=110, callback=self.clear_log)
+
+        # bold font on the action buttons + mono on preview
+        for tag in ("run_btn", "stop_btn"):
+            if self._fonts.get("bold") and dpg.does_item_exist(tag):
+                dpg.bind_item_font(tag, self._fonts["bold"])
+        if self._fonts.get("mono") and dpg.does_item_exist("preview"):
+            dpg.bind_item_font("preview", self._fonts["mono"])
+
+        self._load_settings()
+        self._refresh_vram()
+    def _default_model(self) -> str:
+        return "medium" if "medium" in self.models else self.models[0]
+
+    # ---- dynamic resize ------------------------------------------------ #
+    def _relayout(self, *_):
+        """Distribute vertical space among the cards every time the viewport
+        is resized, so the window fills the screen and only the cards that
+        truly overflow get a scrollbar.
+
+        Config and Control are content-height (fixed minimums). Transcription
+        Options gets a comfortable fixed share. Live Output absorbs whatever
+        space is left, down to a sensible floor."""
+        if not dpg.does_item_exist("card_output"):
             return
+        avail = dpg.get_viewport_client_height()
+        avail_w = dpg.get_viewport_client_width()
 
-        # CUDA device - check VRAM
-        if vram is None:
-            self.vram_status.setText("⚠ VRAM Check Failed")
-            self.vram_status.setStyleSheet("color: orange; font-weight: bold;")
-            self.vram_status.setToolTip("Cannot read GPU VRAM. Proceed with caution.\n\nRequired VRAM for selected model: ~{} GB".format(req))
-            return
+        # keep the theme toggle pinned right as the window widens
+        if dpg.does_item_exist("title_spacer"):
+            dpg.configure_item("title_spacer", width=max(40, avail_w - 320))
 
-        # Check against the requirement (vram >= req is sufficient)
-        if vram >= req:
-            # VRAM is sufficient (e.g., 5.7 GB >= 5 GB)
-            self.vram_status.setText("✓ Sufficient VRAM")
-            self.vram_status.setStyleSheet("color: green; font-weight: bold;")
-            tooltip = (
-                f"VRAM Check for '{model}' model:\n\n"
-                f"• Model Requirement: ~{req}GB\n"
-                f"• Available VRAM: {vram:.1f}GB\n\n"
-                f"Status: VRAM is sufficient for the selected model."
-            )
-        elif req - vram <= 1:
-            # VRAM is sufficient (e.g., 5.7 GB >= 5 GB with margin of 1GB)
-            self.vram_status.setText("  Sufficient VRAM (Unstable)")
-            self.vram_status.setStyleSheet("color: orange; font-weight: bold;")
-            tooltip = (
-                f"VRAM Check for '{model}' model:\n\n"
-                f"• Model Requirement: ~{req}GB\n"
-                f"• Available VRAM: {vram:.1f}GB\n\n"
-                f"Status: VRAM might be sufficient for the selected model."
-            )
-        else:
-            # VRAM is insufficient (e.g., 5.7 GB < 10 GB for 'large')
-            self.vram_status.setText(
-                "⚠ Insufficient VRAM"
-            )
-            self.vram_status.setStyleSheet("color: red; font-weight: bold;")
-            tooltip = (
-                f"VRAM Check for '{model}' model:\n\n"
-                f"• Model Requirement: ~{req}GB\n"
-                f"• Available VRAM: {vram:.1f}GB\n\n"
-                f"Status: Insufficient VRAM!**\n"
-                f"The process is highly likely to crash with an Out-of-Memory error."
-            )
-            
-        self.vram_status.setToolTip(tooltip)
-            
-    def check_gpu_memory_warning(self):
-        """Shows a warning if VRAM is insufficient, allowing the user to override."""
-        model = self.model_combo.currentText()
-        device_id = self.device_combo.currentData()
-        
-        # Only check CUDA devices
-        if not device_id.startswith("cuda"):
-            return True
+        # chrome that isn't a card: window padding (top+bottom), the title row,
+        # the four header labels, and inter-item spacing. Measured empirically
+        # from the style (window pad 11*2, item spacing ~6 each).
+        header_h = FONT_SIZE_HEADER + 8
+        title_row = FONT_SIZE_TITLE + 14
+        win_pad = 11 * 2
+        spacing = 6 * 9  # spacers/gaps between the stacked elements
+        overhead = win_pad + title_row + spacing + header_h * 4
 
-        req = self.MODEL_VRAM.get(model, 1)
-        vram = self.get_device_vram(device_id)
+        config_h = self.MIN_CONFIG
+        control_h = self.MIN_CONTROL
+        # Options must show all its rows without clipping; give it a comfortable
+        # fixed height (its content is ~10 stacked rows).
+        options_h = 310
 
-        if vram is None:
-            # Cannot read VRAM, let the user proceed but issue a minor warning
-            QMessageBox.warning(
-                self,
-                "GPU VRAM Unknown",
-                "Could not detect VRAM for the selected CUDA device. Proceeding may lead to a crash if memory is insufficient."
-            )
-            return True # Allow execution
+        remaining = avail - overhead - config_h - control_h - options_h
+        output_h = max(self.MIN_OUTPUT, remaining)
 
-        # Check VRAM against the requirement
-        if vram < req:
-            res = QMessageBox.warning(
-                self,
-                "Insufficient GPU Memory!",
-                f"<p>"
-                f"Your GPU has only {vram:.1f}GB VRAM, but the selected model '{model}' requires ~{req} GB.<br>"
-                f"The process is highly likely to crash with an Out-of-Memory error.<br><br>"
-                f"Do you want to {self.bold_text('Execute')} anyway or {self.bold_text('Cancel')}?"
-                f"</p>",
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
-            )
-            # If the user chooses Cancel, stop the execution
-            return res == QMessageBox.Yes
-        
-        # VRAM is sufficient
-        return True
+        dpg.configure_item("card_config", height=int(config_h))
+        dpg.configure_item("card_options", height=int(options_h))
+        dpg.configure_item("card_control", height=int(control_h))
+        dpg.configure_item("card_output", height=int(output_h))
 
-    # -------------------- IO Helpers (Forced Non-Native) --------------------
-    def browse_executable(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, 
-            "Select whisper executable", 
-            filter="Executables (*.exe);;All Files (*)",
-            options=QFileDialog.DontUseNativeDialog  # FORCE DARK MODE
-        )
-        if path:
-            self.exe_path_input.setText(path)
+    # =====================================================================
+    #  Modal confirmation
+    # =====================================================================
+    def _modal(self, title: str, message: str, on_yes,
+               yes_label="Continue", no_label="Cancel", info=False, danger=False):
+        tag = dpg.generate_uuid()
+        vw = dpg.get_viewport_client_width()
+        with dpg.window(label=title, modal=True, no_resize=True, tag=tag,
+                        width=470, pos=(max(20, vw // 2 - 235), 120)):
+            head = dpg.generate_uuid()
+            dpg.add_text(title, tag=head, color=PALETTES[self.theme]["title"])
+            if self._fonts.get("title"):
+                dpg.bind_item_font(head, self._fonts["title"])
+            dpg.add_separator()
+            dpg.add_spacer(height=3)
+            for line in message.split("\n"):
+                dpg.add_text(line, wrap=430)
+            dpg.add_spacer(height=9)
+            with dpg.group(horizontal=True):
+                def yes_cb():
+                    dpg.delete_item(tag)
+                    if on_yes:
+                        on_yes()
+                if info:
+                    b = dpg.add_button(label="OK", width=120, callback=yes_cb)
+                    dpg.bind_item_theme(b, self._themes["btn_accent"])
+                    if self._fonts.get("bold"):
+                        dpg.bind_item_font(b, self._fonts["bold"])
+                else:
+                    b = dpg.add_button(label=yes_label, width=150, callback=yes_cb)
+                    dpg.bind_item_theme(
+                        b, self._themes["btn_exec" if danger else "btn_accent"])
+                    if self._fonts.get("bold"):
+                        dpg.bind_item_font(b, self._fonts["bold"])
+                    dpg.add_button(label=no_label, width=120,
+                                   callback=lambda: dpg.delete_item(tag))
+
+    def _toast(self, title: str, message: str):
+        self._modal(title, message, on_yes=None, info=True)
+
+    # =====================================================================
+    #  File dialogs
+    # =====================================================================
+    def _open_file(self, target_tag: str, media=False):
+        tag = dpg.generate_uuid()
+
+        def cb(_, app_data):
+            sel = app_data.get("file_path_name") or ""
+            if sel:
+                dpg.set_value(target_tag, sel)
+
+        with dpg.file_dialog(directory_selector=False, show=True, modal=True,
+                             callback=cb, tag=tag, width=640, height=440):
+            if media:
+                dpg.add_file_extension(
+                    "Media{.wav,.mp3,.m4a,.flac,.ogg,.mkv,.mp4,.webm}")
+            dpg.add_file_extension(".*")
+
+    def _open_dir(self):
+        tag = dpg.generate_uuid()
+
+        def cb(_, app_data):
+            sel = app_data.get("file_path_name") or app_data.get("current_path") or ""
+            if sel:
+                dpg.set_value("outdir", sel)
+
+        dpg.add_file_dialog(directory_selector=True, show=True, modal=True,
+                            callback=cb, tag=tag, width=640, height=440)
 
     def autodetect(self):
         candidates = []
         cwd = Path.cwd()
-        search_dirs = [cwd / ".venv", cwd / "venv"]
-        bin_folders = ["bin", "Scripts"]
-        
-        for v_dir in search_dirs:
-            for b_dir in bin_folders:
-                p = v_dir / b_dir / "whisper"
-                if p.exists() and os.access(p, os.X_OK):
-                    candidates.append(p)
-                p_exe = v_dir / b_dir / "whisper.exe"
-                if p_exe.exists():
-                    candidates.append(p_exe)
-
-        sys_path = shutil.which("whisper")
-        if sys_path:
+        for v in (cwd / ".venv", cwd / "venv"):
+            for b in ("bin", "Scripts"):
+                for name in ("whisper", "whisper.exe"):
+                    if (p := v / b / name).exists():
+                        candidates.append(p)
+        if sys_path := shutil.which("whisper"):
             candidates.append(Path(sys_path))
 
         if candidates:
-            final = str(candidates[0])
-            self.exe_path_input.setText(final)
-            
-            msg = f"Found whisper at:\n{final}"
+            dpg.set_value("exe", str(candidates[0]))
+            msg = f"Found whisper at:\n{candidates[0]}"
             if len(candidates) > 1:
-                msg += "\n\n(Also found global/other installations, but prioritized local venv)"
-            
-            QMessageBox.information(self, "Auto-detect", msg)
+                msg += "\n\n(Other installations found; prioritised local venv.)"
+            self._toast("Auto-detect", msg)
         else:
-            QMessageBox.warning(self, "Auto-detect", "Could not find 'whisper' in local venv or global PATH.")
+            self._toast("Auto-detect",
+                        "Could not find 'whisper' in a local venv or on PATH.")
 
-    def browse_output_dir(self):
-        d = QFileDialog.getExistingDirectory(
-            self, 
-            "Select output directory",
-            options=QFileDialog.DontUseNativeDialog  # FORCE DARK MODE
-        )
-        if d:
-            self.out_dir_input.setText(d)
+    # =====================================================================
+    #  Value accessors
+    # =====================================================================
+    def _val(self, tag: str) -> str:
+        return (dpg.get_value(tag) or "").strip()
 
-    def browse_audio_file(self):
-        f, _ = QFileDialog.getOpenFileName(
-            self,
-            "Select audio",
-            "Audio Files (*.wav *.mp3 *.m4a *.flac *.ogg *.mkv *.mp4);;All Files (*)",
-            options=QFileDialog.DontUseNativeDialog  # FORCE DARK MODE
-        )
-        if f:
-            self.audio_input.setText(f)
+    def _lang_code(self) -> str:
+        return self._lang_by_label.get(self._val("language"), "auto")
 
-    def update_command_preview(self):
-        cmd = self.build_command(dry_run=True)
-        self.cmd_preview.setPlainText(cmd)
+    def _device_id(self) -> str:
+        return self._device_by_label.get(self._val("device"), "cpu")
+
+    def _formats(self) -> list[str]:
+        fmt = self._val("format")
+        return [f for f in self.OUTPUT_FORMATS if f != "all"] if fmt == "all" else [fmt]
+
+    def _resolve_outdir(self) -> Path:
+        if raw := self._val("outdir"):
+            return Path(raw).expanduser()
+        if audio := self._val("audio"):
+            parent = Path(audio).expanduser().parent
+            if parent.exists():
+                return parent
+        return self.DEFAULT_OUTPUT_DIR
+
+    # =====================================================================
+    #  Command building
+    # =====================================================================
+    def _clean_name(self, name: str) -> str:
+        if not name:
+            return ""
+        for ext in self.STRIP_EXTS:
+            if name.lower().endswith(f".{ext}"):
+                return self._clean_name(name[: -len(ext) - 1])
+        return name
 
     def build_command(self, dry_run=False):
-        exe = self.exe_path_input.text().strip()
-        if not exe:
-            exe = "whisper"
-        audio = self.audio_input.text().strip()
+        exe = self._val("exe") or "whisper"
+        audio = self._val("audio")
         if not audio:
-            return "[choose audio file]"
-
-        exe_path = Path(exe)
-        if exe_path.is_dir():
-            for name in ["whisper", "whisper.exe"]:
-                p = exe_path / name
-                if p.exists():
-                    exe = str(p)
+            return "[choose an input file]"
+        if (p := Path(exe)).is_dir():
+            for name in ("whisper", "whisper.exe"):
+                if (p / name).exists():
+                    exe = str(p / name)
                     break
 
-        argv = [str(exe), str(audio)]
-        model = self.model_combo.currentText().strip()
-        if model:
-            argv += ["--model", model]
-        lang = self.lang_combo.currentText().strip()
-        if lang and lang != "auto":
+        argv = [exe, audio, "--model", self._val("model"),
+                "--task", self._val("task"),
+                "--output_dir", str(self._resolve_outdir()),
+                "--device", self._device_id()]
+        if (lang := self._lang_code()) != "auto":
             argv += ["--language", lang]
-        task = self.task_combo.currentText().strip()
-        if task:
-            argv += ["--task", task]
-        ofmt = self.format_combo.currentText().strip()
-        if ofmt and ofmt != "all":
-            argv += ["--output_format", ofmt]
-        outdir = self.out_dir_input.text().strip()
-        if outdir:
-            argv += ["--output_dir", outdir]
-
-        device_cmd = self.device_combo.currentData()
-        if device_cmd:
-            argv += ["--device", str(device_cmd)]
-
-        extra = self.extra_args.text().strip()
-        if extra:
+        if (fmt := self._val("format")) != "all":
+            argv += ["--output_format", fmt]
+        if extra := self._val("extra"):
             try:
                 argv += shlex.split(extra)
             except ValueError:
                 argv += extra.split()
 
-        if dry_run:
-            return " ".join(shlex.quote(x) for x in argv)
-        return argv
+        return " ".join(shlex.quote(x) for x in argv) if dry_run else argv
 
-    def on_execute(self):
-        audio = self.audio_input.text().strip()
-        if not audio or not Path(audio).exists():
-            QMessageBox.warning(
-                self, "Missing audio", "Please select an existing audio file."
-            )
+    def update_preview(self):
+        dpg.set_value("preview", self.build_command(dry_run=True))
+
+    # =====================================================================
+    #  VRAM
+    # =====================================================================
+    def _device_vram(self, device_id: str) -> Optional[float]:
+        if torch is None or not device_id.startswith("cuda"):
+            return None
+        try:
+            idx = int(device_id.split(":")[1])
+            return torch.cuda.get_device_properties(idx).total_memory / 1024 ** 3
+        except Exception:
+            return None
+
+    def _refresh_vram(self, *_):
+        if not dpg.does_item_exist("vram_status"):
             return
-            
+        dev = self._device_id()
+        req = model_vram_gb(self._val("model"))
+        vram = self._device_vram(dev)
+        p = PALETTES[self.theme]
+        if not dev.startswith("cuda"):
+            text, color = "No VRAM limit (CPU/MPS/XPU)", p["ok"]
+        elif vram is None:
+            text, color = "VRAM check unavailable", p["warn"]
+        elif vram >= req:
+            text, color = f"Sufficient · {vram:.1f} GB", p["ok"]
+        elif req - vram <= 1:
+            text, color = f"Borderline · {vram:.1f}/{req} GB", p["warn"]
+        else:
+            text, color = f"Insufficient · {vram:.1f}/{req} GB", p["bad"]
+        dpg.configure_item("vram_status", default_value=text, color=color)
+
+    # =====================================================================
+    #  Execute flow
+    # =====================================================================
+    def on_execute(self):
+        audio = self._val("audio")
+        if not audio or not Path(audio).expanduser().exists():
+            self._toast("Missing input",
+                        "Please select an existing audio or video file.")
+            return
         self._save_settings()
+        self.custom_name = self._clean_name(self._val("outname")) or None
+        self._step_check_outdir()
 
-        # --- Custom Filename Logic and Warning ---
-        custom_name_raw = self.out_name_input.text().strip()
-        self.custom_output_name = self._clean_filename(custom_name_raw) if custom_name_raw else None
+    def _step_check_outdir(self):
+        outdir = self._resolve_outdir()
+        if outdir.exists():
+            self._step_check_overwrite(outdir)
+            return
+        self._modal(
+            "Create output folder?",
+            f"This folder does not exist yet:\n\n{outdir}\n\nCreate it and continue?",
+            on_yes=lambda: self._create_then_overwrite(outdir), yes_label="Create")
 
-        # Warning/Confirmation Popup (If using default naming)
-        if not self.custom_output_name:
-            audio_path = Path(audio)
-            output_dir = Path(self.out_dir_input.text().strip() or audio_path.parent)
-            original_base_name = audio_path.stem
-            
-            # Check for any existing files that will be overwritten
-            formats_to_check = [self.format_combo.currentText()]
-            if self.format_combo.currentText() == "all":
-                formats_to_check = [f for f in self.OUTPUT_FORMATS if f != "all"]
-            
-            will_overwrite = any((output_dir / f"{original_base_name}.{fmt}").exists() for fmt in formats_to_check)
-            
-            if will_overwrite:
-                res = QMessageBox.warning(
-                    self,
-                    "Output Filename Empty - Potential Overwrite!",
-                    f"<p>"
-                    f"The {self.bold_text('Output Filename')} field is empty.<br><br>"
-                    f"The transcribed file will {self.bold_text('overwrite')} any existing files with the same name and extension in the output directory ('{output_dir.name}/').<br><br>"
-                    f"Do you want to {self.bold_text('Continue')} and {self.bold_text('overwrite')}, or {self.bold_text('Cancel')}?"
-                    f"</p>",
-                    QMessageBox.Ok | QMessageBox.Cancel,
-                    QMessageBox.Cancel,
-                )
-                if res != QMessageBox.Ok:
-                    return
+    def _create_then_overwrite(self, outdir: Path):
+        try:
+            outdir.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            self._toast("Cannot create folder", str(e))
+            return
+        self._step_check_overwrite(outdir)
 
-        # -----------------------------------------------------------
+    def _step_check_overwrite(self, outdir: Path):
+        base = self.custom_name or Path(self._val("audio")).expanduser().stem
+        existing = [outdir / f"{base}.{fmt}" for fmt in self._formats()
+                    if (outdir / f"{base}.{fmt}").exists()]
+        if existing:
+            listing = "\n".join(f"   •  {t.name}" for t in existing)
+            self._modal(
+                "File already exists",
+                f"These file(s) already exist in:\n{outdir}\n\n{listing}\n\n"
+                "Running now will OVERWRITE them. Continue?",
+                on_yes=lambda: self._step_vram(outdir, base),
+                yes_label="Overwrite", danger=True)
+        else:
+            self._step_vram(outdir, base)
 
+    def _step_vram(self, outdir: Path, base: str):
+        dev = self._device_id()
+        if not dev.startswith("cuda"):
+            self._step_summary(outdir, base)
+            return
+        req = model_vram_gb(self._val("model"))
+        vram = self._device_vram(dev)
+        if vram is None:
+            self._modal(
+                "GPU VRAM unknown",
+                "Could not detect VRAM for the selected CUDA device.\n\n"
+                "Proceeding may crash if memory is insufficient. Continue?",
+                on_yes=lambda: self._step_summary(outdir, base))
+        elif vram < req:
+            self._modal(
+                "Insufficient GPU memory",
+                f"Your GPU has only {vram:.1f} GB VRAM, but '{self._val('model')}' "
+                f"needs ~{req} GB.\nLikely to crash with out-of-memory.\n\nExecute anyway?",
+                on_yes=lambda: self._step_summary(outdir, base),
+                yes_label="Execute anyway", danger=True)
+        else:
+            self._step_summary(outdir, base)
+
+    def _step_summary(self, outdir: Path, base: str):
         argv = self.build_command(dry_run=False)
         if isinstance(argv, str):
-            QMessageBox.warning(self, "Invalid command", argv)
+            self._toast("Invalid command", argv)
             return
+        if stdbuf := shutil.which("stdbuf"):
+            argv = [stdbuf, "-oL", "-eL"] + argv
+        self.update_preview()
+        summary = (
+            f"Input:      {Path(self._val('audio')).name}\n"
+            f"Task:       {self._val('task')}\n"
+            f"Model:      {self._val('model')}\n"
+            f"Language:   {language_label(self._lang_code())}\n"
+            f"Device:     {self._val('device')}\n"
+            f"Format:     {self._val('format')}\n"
+            f"Output to:  {outdir}\n"
+            f"Filename:   {base}.<format>\n\nStart transcription now?")
+        self._modal("Confirm execution", summary,
+                    on_yes=lambda: self._launch(argv), yes_label="Start")
 
-        stdbuf = shutil.which("stdbuf")
-        wrapped = [stdbuf, "-oL", "-eL"] + argv if stdbuf else argv
-
-        pretty = " ".join(shlex.quote(x) for x in wrapped)
-        self.cmd_preview.setPlainText(pretty)
-
-        # -------------------- VRAM CHECK WARNING ---------------------
-        if not self.check_gpu_memory_warning():
-            return
-        
-        res = QMessageBox.question(
-            self,
-            "Confirm execute",
-            #f"Execute the following command?\n\n{pretty}",
-            "Are you sure you want to continue?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes,
-        )
-        if res != QMessageBox.Yes:
-            return
-
-        # Initialize logging lists for this run
-        self.log_clean = []
-        self.log_warnings = []
-
-        self.live_display.clear()
-        self.run_btn.setEnabled(False)
-        self.stop_btn.setEnabled(True)
-
-        self.worker = ProcessWorker(wrapped)
-        self.worker.text_out.connect(self.append_live)
-        self.worker.finished_with_code.connect(self.on_finished)
+    def _launch(self, argv):
+        self.log_clean, self.log_warnings, self.live_buf = [], [], []
+        dpg.set_value("live", "")
+        dpg.configure_item("run_btn", enabled=False)
+        dpg.configure_item("stop_btn", enabled=True)
+        self.worker = ProcessWorker(argv, self.out_q)
         self.worker.start()
 
     def on_stop(self):
         if self.worker:
             self.worker.stop()
-            self.append_live("[Process termination requested]")
-            self.stop_btn.setEnabled(False)
-            QTimer.singleShot(1400, lambda: self.run_btn.setEnabled(True))
+            self._append_live("[Process termination requested]\n")
+            dpg.configure_item("stop_btn", enabled=False)
 
-    def append_live(self, text: str):
-        # Process text line by line (pty might send chunks)
-        lines = text.splitlines(keepends=True)
-        
-        for line in lines:
-            stripped = line.strip()
-            # Check for warnings
-            is_warning = False
-            for keyword in self.WARNING_KEYWORDS:
-                if keyword in stripped:
-                    is_warning = True
-                    break
-            
-            if is_warning:
-                # Log to warnings, do NOT show in live display
-                self.log_warnings.append(stripped)
-                # Optionally print to console for debug if needed: print(f"DEBUG-HIDDEN: {stripped}")
-            else:
-                # Log to clean transcript and show in UI
-                self.log_clean.append(stripped)
-                
-                tc = self.live_display.textCursor()
-                tc.movePosition(QTextCursor.End)
-                self.live_display.setTextCursor(tc)
-                self.live_display.insertPlainText(line)
-                self.live_display.verticalScrollBar().setValue(
-                    self.live_display.verticalScrollBar().maximum()
-                )
-
-    def on_finished(self, exit_code: int):
-        self.append_live(f"\n[Process finished with exit code {exit_code}]")
-        self.run_btn.setEnabled(True)
-        self.stop_btn.setEnabled(False)
-        
-        if exit_code == 0:
-            # --- RENAME LOGIC ---
-            if self.custom_output_name:
-                self._rename_output_files()
-            # --------------------
-
-            if self.log_warnings:
-                # Process completed but had hidden warnings
-                QMessageBox.information(
-                    self, "Done with Warnings", 
-                    f"Process completed successfully, but {len(self.log_warnings)} warnings were hidden from view.\n\n"
-                    "The 'Copy to Clipboard' button will copy only the clean transcript."
-                )
-            else:
-                # Clean success
-                QMessageBox.information(
-                    self, "Done", "Transcription finished successfully."
-                )
-        else:
-            # Process failed
-            # Get tail of live output for context
-            error_details = self.live_display.toPlainText()[-1000:]
-            QMessageBox.critical(
-                self,
-                "Error",
-                f"Process failed (code {exit_code}).\n\nLast output:\n{error_details}",
-            )
-
-    def copy_to_clipboard(self):
-        # Filter out the final exit-code marker
-        clean_filtered = [
-            line for line in self.log_clean
-            if not line.strip().startswith("[Process finished with exit code") and
-            not line.strip().startswith("[Successfully renamed output files")
-        ]
-
-        clean_text = "\n".join(clean_filtered)
-
-        QApplication.clipboard().setText(clean_text)
-        QMessageBox.information(self, "Copied", "Transcript copied to clipboard (warnings excluded).")
-
-    def closeEvent(self, event):
-        # Save (with and without execution)
-        self._save_settings()
-
-        if self.worker and self.worker.isRunning():
-            self.worker.stop()
-            self.worker.wait(500)
-        event.accept()
-
-    def showEvent(self, event):
-        super().showEvent(event)
+    # =====================================================================
+    #  Per-frame queue drain + live log
+    # =====================================================================
+    def _on_frame(self):
         try:
-            # Connect signals for live VRAM check
-            self.model_combo.currentIndexChanged.connect(self.update_vram_status)
-            self.device_combo.currentIndexChanged.connect(self.update_vram_status)
-            # Initial status update
-            self.update_vram_status()
+            while True:
+                kind, payload = self.out_q.get_nowait()
+                if kind == "text":
+                    self._append_live(payload)
+                else:
+                    self._on_finished(payload)
+        except queue.Empty:
+            pass
+        dpg.set_frame_callback(dpg.get_frame_count() + 1, self._on_frame)
+
+    def _append_live(self, text: str):
+        wrote = False
+        for line in text.splitlines(keepends=True):
+            if any(k in line for k in self.WARNING_KEYWORDS):
+                self.log_warnings.append(line.strip())
+            else:
+                self.log_clean.append(line.strip())
+                self.live_buf.append(line)
+                wrote = True
+        if wrote:
+            buf = "".join(self.live_buf)
+            if len(buf) > self.MAX_LOG_CHARS:
+                buf = buf[-self.MAX_LOG_CHARS:]
+                self.live_buf = [buf]
+            dpg.set_value("live", buf)
+
+    def _on_finished(self, code: int):
+        self._append_live(f"\n[Process finished with exit code {code}]\n")
+        dpg.configure_item("run_btn", enabled=True)
+        dpg.configure_item("stop_btn", enabled=False)
+        self.worker = None
+        if code == 0:
+            if self.custom_name:
+                self._rename_outputs()
+            if self.log_warnings:
+                self._toast("Done (with warnings)",
+                            f"Finished successfully.\n\n{len(self.log_warnings)} warning "
+                            "line(s) hidden. Copy copies only the clean transcript.")
+            else:
+                self._toast("Done", "Transcription finished successfully.")
+        else:
+            tail = "".join(self.live_buf)[-800:]
+            self._toast("Error", f"Process failed (exit code {code}).\n\nLast output:\n{tail}")
+
+    def _rename_outputs(self):
+        audio = Path(self._val("audio")).expanduser()
+        outdir = self._resolve_outdir()
+        if not self.custom_name or not audio.exists():
+            return
+        renamed = []
+        for fmt in self._formats():
+            src = outdir / f"{audio.stem}.{fmt}"
+            dst = outdir / f"{self.custom_name}.{fmt}"
+            if src.exists():
+                try:
+                    if dst.exists() and src != dst:
+                        dst.unlink()
+                    src.rename(dst)
+                    renamed.append(dst.name)
+                except Exception as e:
+                    self._append_live(f"\n[WARNING: failed to rename {src.name}: {e}]\n")
+        if renamed:
+            self._append_live(f"\n[Renamed output files: {', '.join(renamed)}]\n")
+
+    # =====================================================================
+    #  Log helpers
+    # =====================================================================
+    def clear_log(self):
+        self.live_buf = []
+        dpg.set_value("live", "")
+
+    def copy_clipboard(self):
+        clean = [ln for ln in self.log_clean
+                 if not ln.startswith(("[Process finished with exit code",
+                                       "[Renamed output files"))]
+        try:
+            dpg.set_clipboard_text("\n".join(clean))
+            self._toast("Copied", "Transcript copied to clipboard (warnings excluded).")
+        except Exception:
+            self._toast("Copy failed", "Clipboard is unavailable in this environment.")
+
+    # =====================================================================
+    #  Settings
+    # =====================================================================
+    def _load_settings(self):
+        if not self.SETTINGS_PATH.exists():
+            return
+        cp = configparser.ConfigParser()
+        try:
+            cp.read(self.SETTINGS_PATH)
+        except Exception:
+            return
+        s = cp["whisper"] if cp.has_section("whisper") else {}
+        for tag in ("exe", "audio", "outdir", "outname", "extra"):
+            if s.get(tag):
+                dpg.set_value(tag, s[tag])
+        if s.get("task") in self.TASKS:
+            dpg.set_value("task", s["task"])
+        if s.get("format") in self.OUTPUT_FORMATS:
+            dpg.set_value("format", s["format"])
+        if s.get("model") in self.models:
+            dpg.set_value("model", s["model"])
+        if s.get("language", "auto") in self.languages:
+            dpg.set_value("language", language_label(s.get("language", "auto")))
+        if s.get("device") in self.device_labels:
+            dpg.set_value("device", s["device"])
+        if s.get("theme") in PALETTES:
+            self.theme = s["theme"]
+
+    def _save_settings(self):
+        cp = configparser.ConfigParser()
+        cp["whisper"] = {
+            "exe": self._val("exe"), "audio": self._val("audio"),
+            "outdir": self._val("outdir"), "outname": self._val("outname"),
+            "extra": self._val("extra"),
+            "task": self._val("task"), "format": self._val("format"),
+            "model": self._val("model"), "language": self._lang_code(),
+            "device": self._val("device"), "theme": self.theme,
+        }
+        try:
+            self.SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.SETTINGS_PATH, "w") as fh:
+                cp.write(fh)
         except Exception:
             pass
 
 
+def main():
+    app = WhisperDPG()
+    app.build()
+    try:
+        while dpg.is_dearpygui_running():
+            dpg.render_dearpygui_frame()
+    finally:
+        app._save_settings()
+        if app.worker:
+            app.worker.stop()
+        dpg.destroy_context()
+
+
 if __name__ == "__main__":
-    app = QApplication(sys.argv)
-    win = WhisperGUI()
-    win.show()
-    sys.exit(app.exec())
+    main()
