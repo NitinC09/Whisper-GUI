@@ -8,6 +8,7 @@ import shlex
 import shutil
 import threading
 import subprocess
+import traceback
 import importlib.util
 import platform
 import configparser
@@ -24,9 +25,14 @@ except Exception:
     torch = None
 
 try:
-    import intel_extension_for_pytorch
+    if os.environ.get("WHISPER_GUI_ENABLE_XPU") == "1":
+        import intel_extension_for_pytorch
+    else:
+        raise ImportError("XPU support disabled by default; "
+                           "set WHISPER_GUI_ENABLE_XPU=1 to enable")
 except Exception:
-    torch.xpu = None
+    if torch is not None:
+        torch.xpu = None
 
 try:
     import pty
@@ -80,6 +86,37 @@ _VRAM_BY_KEYWORD = {"tiny": 1, "base": 1, "small": 2,
                     "medium": 5, "large": 10, "turbo": 6}
 
 
+def _nvidia_smi_gpus() -> list[tuple[int, str, float]]:
+    """Query GPU index/name/total-VRAM(GB) via nvidia-smi in a throwaway
+    subprocess. Deliberately avoids importing/touching torch.cuda in this
+    (the GUI's own) process, since doing so creates a CUDA context that
+    permanently reserves GPU memory for as long as the GUI runs -- memory
+    that then isn't available to the whisper subprocess we later launch."""
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return []
+    try:
+        out = subprocess.run(
+            [exe, "--query-gpu=index,name,memory.total",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout
+    except Exception:
+        return []
+    gpus = []
+    for line in out.strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) != 3:
+            continue
+        try:
+            idx = int(parts[0])
+            total_gb = float(parts[2]) / 1024  # memory.total is in MiB
+        except ValueError:
+            continue
+        gpus.append((idx, parts[1], total_gb))
+    return gpus
+
+
 def discover_languages() -> list[str]:
     try:
         return ["auto"] + sorted(LANGUAGES, key=lambda c: LANGUAGES[c].lower())
@@ -113,14 +150,9 @@ def model_vram_gb(model: str) -> int:
 
 def discover_devices() -> list[tuple[str, str]]:
     devices: list[tuple[str, str]] = []
+    for idx, name, _ in _nvidia_smi_gpus():
+        devices.append((f"cuda:{idx}", f"{name} (cuda:{idx})"))
     if torch is not None:
-        try:
-            if torch.cuda.is_available():
-                for i in range(torch.cuda.device_count()):
-                    devices.append((f"cuda:{i}",
-                                    f"{torch.cuda.get_device_name(i)} (cuda:{i})"))
-        except Exception:
-            pass
         try:
             if importlib.util.find_spec("intel_extension_for_pytorch"):
                 if getattr(torch, "xpu", None) and torch.xpu.is_available():
@@ -265,6 +297,7 @@ class WhisperDPG:
         self.log_clean: list[str] = []
         self.log_warnings: list[str] = []
         self.live_buf: list[str] = []
+        self._last_dirs: dict[str, str] = {}
 
         self._themes: dict[str, int] = {}
         self._fonts: dict[str, int] = {}
@@ -411,6 +444,25 @@ class WhisperDPG:
                     C(dpg.mvThemeCol_ScrollbarGrabHovered, p["muted"])
                     C(dpg.mvThemeCol_TitleBg, p["bg"])
                     C(dpg.mvThemeCol_TitleBgActive, p["bg"])
+                    # Table colors -- used internally by the file/folder
+                    # browse dialogs. Left unset, these fall back to
+                    # ImGui's built-in dark defaults regardless of theme,
+                    # which combined with our dark Text color made the
+                    # file browser unreadable in light mode.
+                    C(dpg.mvThemeCol_TableHeaderBg, p["card_inner"])
+                    C(dpg.mvThemeCol_TableBorderStrong, p["border"])
+                    C(dpg.mvThemeCol_TableBorderLight, p["border"])
+                    C(dpg.mvThemeCol_TableRowBg, p["card"])
+                    C(dpg.mvThemeCol_TableRowBgAlt, p["card_inner"])
+                    C(dpg.mvThemeCol_MenuBarBg, p["card"])
+                    C(dpg.mvThemeCol_NavHighlight, p["accent"])
+                    C(dpg.mvThemeCol_ResizeGrip, p["border"])
+                    C(dpg.mvThemeCol_ResizeGripHovered, p["accent_hover"])
+                    C(dpg.mvThemeCol_ResizeGripActive, p["accent_active"])
+                    C(dpg.mvThemeCol_Tab, p["card_inner"])
+                    C(dpg.mvThemeCol_TabHovered, p["accent_hover"])
+                    C(dpg.mvThemeCol_TabActive, p["accent"])
+                    C(dpg.mvThemeCol_DragDropTarget, p["accent"])
                     S(dpg.mvStyleVar_FrameRounding, 6)
                     S(dpg.mvStyleVar_ChildRounding, 10)
                     S(dpg.mvStyleVar_WindowRounding, 10)
@@ -591,7 +643,7 @@ class WhisperDPG:
                 dpg.add_spacer(height=2)
                 with dpg.group(horizontal=True):
                     dpg.add_button(label="EXECUTE", tag="run_btn",
-                                   callback=self.on_execute, width=-150, height=38)
+                                   callback=self._safe(self.on_execute), width=-150, height=38)
                     dpg.add_button(label="STOP", tag="stop_btn",
                                    callback=self.on_stop, width=140, height=38,
                                    enabled=False)
@@ -683,7 +735,7 @@ class WhisperDPG:
                 def yes_cb():
                     dpg.delete_item(tag)
                     if on_yes:
-                        on_yes()
+                        self._safe(on_yes)()
                 if info:
                     b = dpg.add_button(label="OK", width=120, callback=yes_cb)
                     dpg.bind_item_theme(b, self._themes["btn_accent"])
@@ -701,19 +753,65 @@ class WhisperDPG:
     def _toast(self, title: str, message: str):
         self._modal(title, message, on_yes=None, info=True)
 
+    def _safe(self, fn):
+        """Run fn and surface any exception as a toast instead of letting
+        DearPyGui swallow it silently (which looks like 'nothing happens')."""
+        def wrapped(sender=None, app_data=None, user_data=None):
+            try:
+                fn()
+            except Exception:
+                tb = traceback.format_exc()
+                print(tb, flush=True)  # still goes to console if one is attached
+                self._toast("Unexpected error", tb[-1500:])
+        return wrapped
+
     # =====================================================================
     #  File dialogs
     # =====================================================================
+    def _start_dir_for(self, target_tag: str) -> str:
+        """Directory a file/folder picker for this field should open in:
+        the field's current value if it points somewhere real, else the
+        last directory we picked from for this field, else the cwd."""
+        current = self._val(target_tag)
+        if current:
+            p = Path(current).expanduser()
+            if p.is_dir():
+                return str(p)
+            if p.exists():
+                return str(p.parent)
+            if p.parent.exists():
+                return str(p.parent)
+        last = self._last_dirs.get(target_tag)
+        if last and Path(last).exists():
+            return last
+        return str(Path.cwd())
+
+    def _remember_dir(self, target_tag: str, picked_path: str):
+        p = Path(picked_path).expanduser()
+        d = p if p.is_dir() else p.parent
+        if d.exists():
+            self._last_dirs[target_tag] = str(d)
+
     def _open_file(self, target_tag: str, media=False):
         tag = dpg.generate_uuid()
 
         def cb(_, app_data):
             sel = app_data.get("file_path_name") or ""
             if sel:
+                # DearPyGui's file dialog can literally append the active
+                # ".*" catch-all filter to the picked path when the file
+                # itself has no extension (e.g. a Unix executable like
+                # "whisper"). Strip that back off if it happened.
+                if sel.endswith(".*") and not Path(sel).exists():
+                    stripped = sel[:-2]
+                    if Path(stripped).exists():
+                        sel = stripped
                 dpg.set_value(target_tag, sel)
+                self._remember_dir(target_tag, sel)
 
         with dpg.file_dialog(directory_selector=False, show=True, modal=True,
-                             callback=cb, tag=tag, width=640, height=440):
+                             callback=cb, tag=tag, width=640, height=440,
+                             default_path=self._start_dir_for(target_tag)):
             if media:
                 dpg.add_file_extension(
                     "Media{.wav,.mp3,.m4a,.flac,.ogg,.mkv,.mp4,.webm}")
@@ -726,9 +824,11 @@ class WhisperDPG:
             sel = app_data.get("file_path_name") or app_data.get("current_path") or ""
             if sel:
                 dpg.set_value("outdir", sel)
+                self._remember_dir("outdir", sel)
 
         dpg.add_file_dialog(directory_selector=True, show=True, modal=True,
-                            callback=cb, tag=tag, width=640, height=440)
+                            callback=cb, tag=tag, width=640, height=440,
+                            default_path=self._start_dir_for("outdir"))
 
     def autodetect(self):
         candidates = []
@@ -821,13 +921,16 @@ class WhisperDPG:
     #  VRAM
     # =====================================================================
     def _device_vram(self, device_id: str) -> Optional[float]:
-        if torch is None or not device_id.startswith("cuda"):
+        if not device_id.startswith("cuda"):
             return None
         try:
             idx = int(device_id.split(":")[1])
-            return torch.cuda.get_device_properties(idx).total_memory / 1024 ** 3
         except Exception:
             return None
+        for gidx, _, total_gb in _nvidia_smi_gpus():
+            if gidx == idx:
+                return total_gb
+        return None
 
     def _refresh_vram(self, *_):
         if not dpg.does_item_exist("vram_status"):
@@ -1064,6 +1167,10 @@ class WhisperDPG:
             dpg.set_value("device", s["device"])
         if s.get("theme") in PALETTES:
             self.theme = s["theme"]
+        if cp.has_section("last_dirs"):
+            for key, val in cp["last_dirs"].items():
+                if val and Path(val).exists():
+                    self._last_dirs[key] = val
 
     def _save_settings(self):
         cp = configparser.ConfigParser()
@@ -1075,6 +1182,8 @@ class WhisperDPG:
             "model": self._val("model"), "language": self._lang_code(),
             "device": self._val("device"), "theme": self.theme,
         }
+        if self._last_dirs:
+            cp["last_dirs"] = self._last_dirs
         try:
             self.SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
             with open(self.SETTINGS_PATH, "w") as fh:
