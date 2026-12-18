@@ -51,17 +51,20 @@ Execute the main script:
 uv run whisper-GUI.py
 ```
 
-### Flet version (new)
+### Run the Flet Version
 
-A redesigned interface with a sidebar, Simple and Advanced modes, and more ways to transcribe:
+The redesigned interface has its own script:
 ```bash
 uv run whisper_gui_flet.py
 ```
 
-* **Engines**: Whisper, faster-whisper (`uv sync --extra faster`), whisper.cpp, or any server with an OpenAI-style audio API.
-* **Translation**: Whisper's own (to English), or an LLM through LM Studio, Ollama or Claude after transcribing.
-* **Web and phone**: `uv run whisper_gui_flet.py --web` serves the app on `127.0.0.1:8550`. Use `--host` to open it to other devices; there is no login, so only do that on a trusted network. Transcribing still runs on the computer, not the phone.
-* **Settings** are saved to `~/.config/whisper-gui/settings.ini`. API keys are never written to disk.
+To use faster-whisper as an engine, install the optional package:
+```bash
+uv sync --extra faster
+```
+
+To open the program in a browser, for example on a phone, start it with `--web`. It is served on `127.0.0.1:8550`. Add `--host` to make it reachable from other devices.
+There is no login, so only do this on a network you trust. The transcribing still runs on the computer, not on the phone.
 
 If you only use one environment, you can create a .desktop file to launch the application.
 
@@ -122,6 +125,29 @@ The `Show Full Command` option displays the completed CLI command. It can be use
 * **_Stop_**: Click the `Stop` button to immediately terminate the running transcription command.
 
 * **_Clear Log_**: Use the `Clear Log` button to empty the current output history.
+
+### The Flet Version
+
+The sections are in the sidebar on the left. Use the button at the top to open or close it, and the `Simple` or `Advanced` switch to show fewer or more options.
+On the first start (no settings file), the task is translate with Whisper (built-in), the medium model, on the cpu.
+
+* **_Input_**: Click Browse to select the audio or video file.
+
+* **_Model_**: Choose the task and what to transcribe with: `Whisper`, `faster-whisper`, `whisper.cpp` or a `Server` with an OpenAI-style audio API. The language, device and model options change with your choice.
+
+  For Whisper, `Official` lists the Whisper models and `Local files` lists your own .pt files. Use `Add model file` for a file outside the model folder.
+
+  When the task is translate, `Translate with` is also shown here. Choose `Whisper` (to English only) or LM Studio, Ollama or Claude. Whisper transcribes first and the model then translates the files into the language you choose.
+
+* **_Export_**: Specify the output folder. If left blank, the files will be saved next to the input file.
+
+* **_Advanced_**: Only the options that your engine and device use are shown.
+
+* **_Settings_**: Set the Whisper executable and choose the `Built-in` or `System` file dialog. If the system dialog fails, the built-in one is used.
+
+Your choices are saved to `~/.config/whisper-gui/settings.ini`. API keys are never written to disk.
+
+Click the `Execute` button to start. The `Output` bar at the bottom opens the log and the progress. Use `Stop` to terminate the running process.
 
 For detailed installation steps for the PyTorch framework, especially with GPU support (CUDA, ROCm), please refer directly to the official [PyTorch installation page](https://pytorch.org/get-started/locally/).
 Utilizing CUDA or other accelerated devices significantly speeds up transcription.
