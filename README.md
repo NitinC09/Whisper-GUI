@@ -69,7 +69,8 @@ Create and save this example desktop file (whisper.desktop) in the PATH: `~/.loc
 [Desktop Entry]
 Name=Whisper (GUI)
 Type=Application
-Exec=uv run --project /path/to/Whisper-GUI /path/to/Whisper-GUI/whisper_GUI.py
+Path=/path/to/Whisper-GUI
+Exec=uv run whisper_GUI.py
 Icon=com.super_productivity.SuperProductivity
 Terminal=false
 Categories=Audio
@@ -143,4 +144,4 @@ uv run python -m unittest discover -s tests
 
 ## License
 
-This project is licensed under the **GNU General Public License v3.0** (GPL-3.0). See the [LICENSE](LICENSE) file for the full text.
+This project is licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)).
