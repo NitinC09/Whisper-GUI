@@ -1,2 +1,9 @@
 .venv/
 __pycache__/
+
+# settings and keys never belong in the repository
+settings.ini
+.env
+.env.*
+*.pem
+*.key
