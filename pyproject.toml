@@ -3,8 +3,18 @@ name = "whisper-gui"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
+    "dbus-fast>=5.2.0 ; sys_platform == 'linux'",
     "dearpygui>=2.3.1",
-    "intel-extension-for-pytorch>=2.8.0",
+    "flet>=1.1.4",
+    "flet-desktop>=1.1.4",
     "openai-whisper>=20250625",
     "torch>=2.16.0",
+]
+
+[project.optional-dependencies]
+faster = [
+    "faster-whisper>=1.2.1",
+]
+keyring = [
+    "keyring>=25.7.0",
 ]

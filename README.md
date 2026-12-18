@@ -41,7 +41,7 @@ uv sync
 
 To add or remove a package later, use `uv add <package>` or `uv remove <package>`.
 
-**Note on PyTorch (GPU Support):** The default dependencies include PyTorch (`torch`) and Intel ARC support (`intel-extension-for-pytorch`). 
+**Note on PyTorch (GPU Support):** The default dependencies include PyTorch (`torch`). Intel GPUs (xpu) are supported through PyTorch's built-in XPU backend.
 If you have an NVIDIA or AMD GPU, you must install CUDA toolkit before installing openai-whisper. Consult the official [PyTorch](https://pytorch.org/get-started/locally/) or [Nvidia](https://docs.nvidia.com/cuda/cuda-quick-start-guide/index.html) website for the specific CUDA installation command for your system.
 
 ### 4. Run the Program
@@ -50,6 +50,24 @@ Execute the main script:
 ```bash
 uv run whisper-GUI.py
 ```
+
+### Run the Flet Version
+
+The redesigned interface has its own script:
+```bash
+uv run whisper_gui_flet.py
+```
+
+To use faster-whisper as an engine, install the optional package:
+```bash
+uv sync --extra faster
+```
+
+To open the program in a browser, for example on a phone, start it with `--web`. It is served on `127.0.0.1:8550`. Add `--host` to make it reachable from other devices.
+The transcribing still runs on the computer, not on the phone.
+
+When served to other devices, the page asks for an access token. It is shown in the terminal when the program starts, or you can set it yourself with the `WHISPER_GUI_TOKEN` environment variable.
+Visitors cannot choose programs or extra arguments, cannot change the server addresses (so your keys only go to the servers you set) and are not offered the keyring, and their changes are not saved. The page is plain HTTP, so only do this on a network you trust.
 
 If you only use one environment, you can create a .desktop file to launch the application.
 
@@ -110,6 +128,48 @@ The `Show Full Command` option displays the completed CLI command. It can be use
 * **_Stop_**: Click the `Stop` button to immediately terminate the running transcription command.
 
 * **_Clear Log_**: Use the `Clear Log` button to empty the current output history.
+
+### The Flet Version
+
+The sections are in the sidebar on the left. Use the button at the top to open or close it, and the `Simple` or `Advanced` switch to show fewer or more options.
+On the first start (no settings file), the task is translate with Whisper (built-in), the medium model, on the cpu.
+
+* **_Input_**: Click Browse to select the audio or video file.
+
+* **_Model_**: Choose the task and what to transcribe with: `Whisper`, `faster-whisper`, `whisper.cpp` or a `Server` with an OpenAI-style audio API. The language, device and model options change with your choice.
+
+  For Whisper, `Official` lists the Whisper models and `Local files` lists your own .pt files. Use `Add model file` for a file outside the model folder.
+
+  When the task is translate, `Translate with` is also shown here. Choose `Whisper` (to English only) or LM Studio, Ollama or Claude. Whisper transcribes first and the model then translates the files into the language you choose.
+
+* **_Export_**: Specify the output folder. If left blank, the files will be saved next to the input file.
+
+* **_Advanced_**: Only the options that your engine and device use are shown.
+
+* **_Settings_**: Set the Whisper executable and choose the `Built-in` or `System` file dialog. If the system dialog fails, the built-in one is used.
+
+Your choices are saved to `~/.config/whisper-gui/settings.ini`.
+
+**API keys** are never written to the settings file. Paste the key in the program (it stays in memory), or set it in your shell before starting:
+
+* **_Server_**: `WHISPER_GUI_SERVER_KEY`
+* **_LLM (LM Studio, Ollama)_**: `WHISPER_GUI_LLM_KEY`
+* **_Claude_**: `ANTHROPIC_API_KEY`, only used for `https://api.anthropic.com`. `OPENAI_API_KEY` is likewise only used for `https://api.openai.com`, so a key is never sent to another server.
+
+To keep a key between sessions, install the optional keyring support with `uv sync --extra keyring` (add `--extra faster` if you use faster-whisper, as `uv sync` removes extras that are not named). A `Remember in the system keyring` switch then appears under the key field. The key is kept by your desktop's keyring (Secret Service, Keychain or Credential Manager), for that server only.
+
+A key about to be sent over plain `http` to another machine shows a warning, since others on the network could read it. Prefer an `https` address.
+
+A password or token inside a server address (`user:pass@` or after a `?`) is not saved either, so an address that needs a `?` option has to be entered again after a restart.
+
+### Tests
+
+```bash
+uv run python -m unittest discover -s tests
+```
+
+
+Click the `Execute` button to start. The `Output` bar at the bottom opens the log and the progress. Use `Stop` to terminate the running process.
 
 For detailed installation steps for the PyTorch framework, especially with GPU support (CUDA, ROCm), please refer directly to the official [PyTorch installation page](https://pytorch.org/get-started/locally/).
 Utilizing CUDA or other accelerated devices significantly speeds up transcription.

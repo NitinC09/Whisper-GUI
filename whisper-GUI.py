@@ -13,7 +13,6 @@ import socket
 import threading
 import subprocess
 import traceback
-import importlib.util
 import platform
 import configparser
 import urllib.request
@@ -29,16 +28,6 @@ try:
     import torch
 except Exception:
     torch = None
-
-try:
-    if os.environ.get("WHISPER_GUI_ENABLE_XPU") == "1":
-        import intel_extension_for_pytorch
-    else:
-        raise ImportError("XPU support disabled by default; "
-                           "set WHISPER_GUI_ENABLE_XPU=1 to enable")
-except Exception:
-    if torch is not None:
-        torch.xpu = None
 
 try:
     import pty
@@ -160,11 +149,10 @@ def discover_devices() -> list[tuple[str, str]]:
         devices.append((f"cuda:{idx}", f"{name} (cuda:{idx})"))
     if torch is not None:
         try:
-            if importlib.util.find_spec("intel_extension_for_pytorch"):
-                if getattr(torch, "xpu", None) and torch.xpu.is_available():
-                    for i in range(torch.xpu.device_count()):
-                        devices.append((f"xpu:{i}",
-                                        f"{torch.xpu.get_device_name(i)} (xpu:{i})"))
+            if getattr(torch, "xpu", None) and torch.xpu.is_available():
+                for i in range(torch.xpu.device_count()):
+                    devices.append((f"xpu:{i}",
+                                    f"{torch.xpu.get_device_name(i)} (xpu:{i})"))
         except Exception:
             pass
         try:
