@@ -31,15 +31,16 @@ import flet as ft
 
 from whisper_ui.config import Cfg, load_settings, save_settings
 from whisper_ui.engines import (
-    device_vram, discover_devices, discover_languages, discover_models, find_cpp, find_whisper,
-    fw_available, fw_downloaded, fw_models, is_downloaded, language_label, may_have_xpu,
-    model_hint, model_vram_gb, probe_xpu, scan_local, whisper_cache_dir)
+    device_vram, discover_devices, discover_languages, discover_models, find_cpp, fw_available,
+    fw_downloaded, fw_models, is_downloaded, language_label, may_have_xpu, model_hint,
+    model_vram_gb, probe_xpu, scan_local, whisper_cache_dir)
 from whisper_ui.process import STAMPED, Bridge, Log, ProcessWorker
 from whisper_ui.widgets import Widgets
 from whisper_ui.dialogs import Dialogs
 from whisper_ui.view_input import InputView
 from whisper_ui.view_export import ExportView
 from whisper_ui.view_advanced import AdvancedView
+from whisper_ui.view_settings import SettingsView
 from whisper_ui.tables import (
     ENGINE_NOTES, ENGINES, FW_COMPUTE, FW_SIZES, MODEL_PT, SECTIONS, SEND_PER, STRIP_EXTS,
     SUBTITLES, TASKS, TIPS)
@@ -53,7 +54,7 @@ import whisper_info
 NARROW = 720  # below this width the sidebar becomes a bottom bar
 
 
-class App(Widgets, Dialogs, InputView, ExportView, AdvancedView):
+class App(Widgets, Dialogs, InputView, ExportView, AdvancedView, SettingsView):
     def __init__(self, page: ft.Page, locked: bool = False):
         self.page = page
         self.cfg = Cfg()
@@ -487,29 +488,6 @@ class App(Widgets, Dialogs, InputView, ExportView, AdvancedView):
         self._refresh_summary()
         self.page.update()
 
-
-    def _view_set(self):
-        async def detect(_):
-            if p := find_whisper():
-                self.cfg.exe = str(p)
-                self.fields["exe"].value = str(p)
-                self._toast(f"Found whisper at {p}")
-            else:
-                self._toast("Could not find 'whisper' in a local venv or on PATH.")
-            self.page.update()
-        dialog = ft.SegmentedButton(
-            segments=[ft.Segment(value="builtin", label="Built-in"),
-                      ft.Segment(value="native", label="System")],
-            selected=[self.cfg.file_dialog],
-            on_change=lambda e: self._set("file_dialog", e.control.selected[0]))
-        program = [] if self.cfg.locked else [self._card(
-            self._path_row("exe", "Whisper executable"),
-            ft.OutlinedButton("Auto-detect", on_click=detect), title="Whisper")]
-        return [*program,
-                self._card(dialog, ft.Text(
-                    "Built-in looks the same everywhere. System uses the desktop's own "
-                    "dialog and falls back to the built-in one if that fails.",
-                    size=13, color=MUTED), title="File dialogs")]
 
     # ----- layout -----
     def _build(self):
