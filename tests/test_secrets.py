@@ -54,7 +54,7 @@ class SettingsFile(unittest.IsolatedAsyncioTestCase):
     async def test_typed_keys_are_never_written_to_the_settings_file(self):
         from unittest import mock
         from unittest.mock import MagicMock
-        import whisper_gui_flet as w
+        import whisper_GUI as w
         path = self.tmp_settings = Path(tempfile.mkdtemp()) / "settings.ini"
         with mock.patch.object(w, "SETTINGS_PATH", path):
             p = MagicMock()

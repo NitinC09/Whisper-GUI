@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# Flet prototype of the redesign: sidebar (A) with a bottom dock (B) that
-# holds Execute, progress and the output log. Runs the same whisper CLI as
-# whisper-GUI.py. Desktop: `uv run whisper_gui_flet.py`; from a phone or
-# another PC: `uv run whisper_gui_flet.py --web` and open the printed URL.
+# The Flet version of the GUI: a sidebar with a bottom dock that holds Execute,
+# progress and the output log. Runs the same whisper CLI as whisper-GUI.py
+# (the Dear PyGui version). Desktop: `uv run whisper_GUI.py`; from a phone or
+# another PC: `uv run whisper_GUI.py --web` and open the printed URL.
 from __future__ import annotations
 
 import argparse

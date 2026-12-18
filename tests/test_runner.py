@@ -107,7 +107,7 @@ class Runner(unittest.TestCase):
 @unittest.skipIf(os.name == "nt", "process groups are POSIX")
 class Stop(unittest.TestCase):
     def test_stop_ends_the_programs_the_runner_started(self):
-        import whisper_gui_flet as w
+        import whisper_GUI as w
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             audio = tone(tmp)

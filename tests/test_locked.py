@@ -7,7 +7,7 @@ from unittest import mock
 from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import whisper_gui_flet as w
+import whisper_GUI as w
 
 
 def page():
