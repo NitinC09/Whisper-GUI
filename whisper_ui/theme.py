@@ -8,3 +8,4 @@ TEXT, SELECTED = "#e8eaee", "#222831"
 # one look for every single-line input, so rows line up
 FIELD = dict(dense=True)
 GAP = 12   # one spacing for everything inside a card
+NARROW = 720  # below this width the sidebar becomes a bottom bar

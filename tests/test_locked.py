@@ -7,6 +7,7 @@ from unittest import mock
 from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import apikeys
 import whisper_GUI as w
 from whisper_ui import config
 
@@ -60,7 +61,7 @@ class Locked(unittest.IsolatedAsyncioTestCase):
 
     async def test_visitor_is_not_offered_the_keyring(self):
         app = w.App(page(), locked=True)
-        with mock.patch.object(w.apikeys, "keyring_available", return_value=True):
+        with mock.patch.object(apikeys, "keyring_available", return_value=True):
             labels = [getattr(c, "label", "") for c in app._key_controls("server", "")]
         self.assertNotIn("Remember in the system keyring", labels)
 
