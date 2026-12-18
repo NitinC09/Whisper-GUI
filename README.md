@@ -1,6 +1,6 @@
 # Whisper GUI Documentation
 
-This program provides a **graphical user interface (GUI)** built with Dear PyGui for running the **OpenAI Whisper transcription tool**. 
+This program provides a **graphical user interface (GUI)** for running the **OpenAI Whisper transcription tool**. It comes in two versions: the original one built with Dear PyGui (`whisper-GUI.py`) and a redesigned one built with Flet (`whisper_gui_flet.py`). 
 It handles command construction, execution, and real-time log output, allowing you to easily configure transcription tasks without using the command line.
 
 ---
@@ -13,7 +13,7 @@ Follow these steps to set up your environment and install the required packages.
 
 Before starting, ensure you have the following installed on your system:
 
-* **Python 3.8+**: Available from [python.org](https://www.python.org/).
+* **Python 3.13+**: Available from [python.org](https://www.python.org/). If you use uv (see below), it installs the right version for you.
 * **FFmpeg**: This is **mandatory** for Whisper to handle audio and video files.
     * **macOS (Homebrew):** `brew install ffmpeg`
     * **Linux (Arch):** `sudo pacman -S ffmpeg`
@@ -175,8 +175,11 @@ git config core.hooksPath .githooks
 uv run python -m unittest discover -s tests
 ```
 
-
 Click the `Execute` button to start. The `Output` bar at the bottom opens the log and the progress. Use `Stop` to terminate the running process.
 
 For detailed installation steps for the PyTorch framework, especially with GPU support (CUDA, ROCm), please refer directly to the official [PyTorch installation page](https://pytorch.org/get-started/locally/).
 Utilizing CUDA or other accelerated devices significantly speeds up transcription.
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0** (GPL-3.0). See the [LICENSE](LICENSE) file for the full text.
