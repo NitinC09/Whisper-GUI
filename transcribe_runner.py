@@ -10,7 +10,9 @@ import argparse
 import io
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,8 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
+
+import apikeys
 
 FORMATS = ("txt", "vtt", "srt", "tsv", "json")
 
@@ -76,10 +80,13 @@ def run_faster(a, audio: Path):
     for key in ("temperature", "beam_size", "best_of", "patience"):
         if (v := getattr(a, key)) not in (None, ""):
             kw[key] = float(v) if key in ("temperature", "patience") else int(v)
-    # decoded with whisper's ffmpeg loader: faster-whisper's own decoder (PyAV)
-    # breaks with PyAV 19
-    from whisper.audio import load_audio
-    segments, info = model.transcribe(load_audio(str(audio)), **kw)
+    try:
+        segments, info = model.transcribe(str(audio), **kw)
+    except TypeError:
+        # faster-whisper's own decoder (PyAV) breaks with PyAV 19; decode with
+        # Whisper's ffmpeg loader instead
+        from whisper.audio import load_audio
+        segments, info = model.transcribe(load_audio(str(audio)), **kw)
     say_language(info.language)
     out = []
     for s in segments:
@@ -120,13 +127,19 @@ def run_cpp(a, audio: Path):
         if a.prompt:
             cmd += ["--prompt", a.prompt]
         if a.word_timestamps:
-            cmd += ["-ml", "1"]
+            cmd += ["-ml", "1", "-sow"]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, bufsize=1)
-        for line in proc.stdout:
-            print(line.rstrip("\n"), flush=True)
-        if proc.wait():
-            sys.exit(proc.returncode)
+        try:
+            for line in proc.stdout:
+                print(line.rstrip("\n"), flush=True)
+            if proc.wait():
+                sys.exit(proc.returncode)
+        finally:
+            # a Stop must not leave whisper.cpp running; the temp folder is removed after this
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
         data = json.loads(base.with_suffix(".json").read_text(encoding="utf-8"))
     segments = []
     for i, t in enumerate(data.get("transcription", [])):
@@ -148,8 +161,10 @@ class Multipart:
         b = self.boundary
         head = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
                        for k, v in fields.items())
+        # the name goes into a header: no quotes, line breaks or non-ASCII
+        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", path.name) or "audio"
         head += (f'--{b}\r\nContent-Disposition: form-data; name="{name}"; '
-                 f'filename="{path.name}"\r\nContent-Type: application/octet-stream\r\n\r\n')
+                 f'filename="{safe}"\r\nContent-Type: application/octet-stream\r\n\r\n')
         tail = f"\r\n--{b}--\r\n".encode()
         self._parts = [io.BytesIO(head.encode()), path.open("rb"), io.BytesIO(tail)]
         self.length = len(head.encode()) + path.stat().st_size + len(tail)
@@ -175,7 +190,7 @@ def _post(url: str, fields: dict, audio: Path, key: str):
                  "Content-Length": str(body.length),
                  **({"Authorization": f"Bearer {key}"} if key else {})})
     try:
-        with urllib.request.urlopen(req, timeout=3600) as resp:
+        with apikeys.open_url(req, 3600) as resp:
             return resp.read().decode("utf-8")
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}") from None
@@ -242,6 +257,8 @@ def main():
     p.add_argument("--word-timestamps", dest="word_timestamps", action="store_true")
     p.add_argument("--no-condition", action="store_true")
     a = p.parse_args()
+    # Stop sends SIGTERM; exiting normally lets the temporary files be cleaned up
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     audio, formats = Path(a.audio), [f for f in a.formats.split(",") if f in FORMATS]
     try:
         run = {"faster": run_faster, "cpp": run_cpp, "server": run_server}[a.backend]

@@ -64,7 +64,10 @@ uv sync --extra faster
 ```
 
 To open the program in a browser, for example on a phone, start it with `--web`. It is served on `127.0.0.1:8550`. Add `--host` to make it reachable from other devices.
-There is no login, so only do this on a network you trust. The transcribing still runs on the computer, not on the phone.
+The transcribing still runs on the computer, not on the phone.
+
+When served to other devices, the page asks for an access token. It is shown in the terminal when the program starts, or you can set it yourself with the `WHISPER_GUI_TOKEN` environment variable.
+Visitors cannot choose programs or extra arguments, cannot change the server addresses (so your keys only go to the servers you set) and are not offered the keyring, and their changes are not saved. The page is plain HTTP, so only do this on a network you trust.
 
 If you only use one environment, you can create a .desktop file to launch the application.
 
@@ -145,7 +148,24 @@ On the first start (no settings file), the task is translate with Whisper (built
 
 * **_Settings_**: Set the Whisper executable and choose the `Built-in` or `System` file dialog. If the system dialog fails, the built-in one is used.
 
-Your choices are saved to `~/.config/whisper-gui/settings.ini`. API keys are never written to disk.
+Your choices are saved to `~/.config/whisper-gui/settings.ini`.
+
+**API keys** are never written to the settings file. Paste the key in the program (it stays in memory), or set it in your shell before starting:
+
+* **_Server_**: `WHISPER_GUI_SERVER_KEY`
+* **_LLM (LM Studio, Ollama)_**: `WHISPER_GUI_LLM_KEY`
+* **_Claude_**: `ANTHROPIC_API_KEY`, only used for `https://api.anthropic.com`. `OPENAI_API_KEY` is likewise only used for `https://api.openai.com`, so a key is never sent to another server.
+
+To keep a key between sessions, install the optional keyring support with `uv sync --extra keyring` (add `--extra faster` if you use faster-whisper, as `uv sync` removes extras that are not named). A `Remember in the system keyring` switch then appears under the key field. The key is kept by your desktop's keyring (Secret Service, Keychain or Credential Manager), for that server only.
+
+A password or token inside a server address (`user:pass@` or after a `?`) is not saved either, so an address that needs a `?` option has to be entered again after a restart.
+
+### Tests
+
+```bash
+uv run python -m unittest discover -s tests
+```
+
 
 Click the `Execute` button to start. The `Output` bar at the bottom opens the log and the progress. Use `Stop` to terminate the running process.
 

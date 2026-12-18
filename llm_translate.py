@@ -14,6 +14,8 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+import apikeys
+
 LLM_ENGINES = {
     "whisper": "Whisper built-in (to English only)",
     "openai": "LM Studio / OpenAI-compatible (local)",
@@ -38,7 +40,7 @@ def _http_json(url: str, payload=None, headers=None, timeout: float = 60.0) -> d
         url, data=data, method="POST" if data is not None else "GET",
         headers={"Content-Type": "application/json", **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with apikeys.open_url(req, timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="replace")[:400]
@@ -144,7 +146,7 @@ class LLMClient:
         parts: list[str] = []
         plain: list[str] = []     # a server that ignores "stream" sends normal JSON
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with apikeys.open_url(req, self.timeout) as resp:
                 for raw in resp:
                     line = raw.decode("utf-8", errors="replace").strip()
                     if not line.startswith("data:"):

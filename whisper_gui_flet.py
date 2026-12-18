@@ -11,17 +11,21 @@ import configparser
 import os
 import importlib.util
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
 import sys
+import signal
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
 import flet as ft
 
+import apikeys
 import fileportal
 import filebrowser
 import llm_translate as lt
@@ -59,7 +63,7 @@ SAVED_KEYS = ("exe", "audio", "outdir", "outname", "extra", "task", "format", "m
               "language", "device", "temperature", "beam_size", "best_of", "patience",
               "prompt", "threads", "engine", "model_dir", "fw_model", "fw_compute",
               "cpp_exe", "cpp_model", "srv_endpoint", "srv_model", "file_dialog")
-SAVED_FLAGS = ("adv", "word_ts", "fp16", "cond_prev", "verbose", "drop_wordless")
+SAVED_FLAGS = ("adv", "word_ts", "fp16", "cond_prev", "verbose", "drop_wordless", "remember_key")
 ENGINES = {"whisper": "Whisper", "faster": "faster-whisper",
            "cpp": "whisper.cpp", "server": "Server"}
 ENGINE_NOTES = {
@@ -76,6 +80,8 @@ MODEL_PT = [("Whisper model", [(0, "*.pt")]), ("All files", [(0, "*")])]
 MODEL_GGML = [("ggml model", [(0, "*.bin"), (0, "*.gguf")]), ("All files", [(0, "*")])]
 # one look for every single-line input, so rows line up
 FIELD = dict(dense=True)
+# what a remote visitor may not change: where keys and files are sent
+OWNER_ONLY = {"srv_endpoint"}
 # short hints on hover, only for options whose name alone does not explain them
 TIPS = {
     "outdir": "Leave blank to save next to the input file",
@@ -238,7 +244,8 @@ def fw_downloaded(name: str) -> bool:
 
 
 def find_cpp() -> Optional[Path]:
-    for name in ("whisper-cli", "whisper-cpp", "main"):
+    # not the old name "main": it is too generic to run without being asked
+    for name in ("whisper-cli", "whisper-cpp"):
         if found := shutil.which(name):
             return Path(found)
     for p in (Path.home() / "whisper.cpp" / "build" / "bin" / "whisper-cli",):
@@ -304,6 +311,9 @@ class Cfg:
     srv_endpoint: str = "http://localhost:8080/v1"
     srv_model: str = ""
     file_dialog: str = "builtin"
+    remember_key: bool = False
+    # a page reachable from other machines: programs are never taken from the form
+    locked: bool = False
     device: str = "cpu"
     format: str = "txt"
     extra: str = ""
@@ -364,7 +374,7 @@ class Cfg:
         if self.engine == "faster":
             argv += ["--device", self.device, "--compute-type", self.fw_compute]
         elif self.engine == "cpp":
-            argv += ["--cpp-exe", self.cpp_exe or "whisper-cli"]
+            argv += ["--cpp-exe", self.cpp_program()]
         else:
             argv += ["--endpoint", self.srv_endpoint]
         # only the options the Advanced page shows for this engine
@@ -384,6 +394,16 @@ class Cfg:
             if not self.cond_prev and self.engine == "faster":
                 argv.append("--no-condition")
         return " ".join(shlex.quote(x) for x in argv) if dry_run else argv
+
+    def whisper_program(self) -> str:
+        if self.locked:
+            return str(find_whisper() or "whisper")
+        return self.exe or "whisper"
+
+    def cpp_program(self) -> str:
+        if self.locked:
+            return str(find_cpp() or "whisper-cli")
+        return self.cpp_exe or "whisper-cli"
 
     def vram_need(self) -> int:
         if self.engine == "whisper":
@@ -408,7 +428,7 @@ class Cfg:
             return "[choose an input file]" if dry_run else None
         if self.engine != "whisper":
             return self._runner_command(dry_run)
-        exe = self.exe or "whisper"
+        exe = self.whisper_program()
         if (p := Path(exe)).is_dir():
             for name in ("whisper", "whisper.exe"):
                 if (p / name).exists():
@@ -442,7 +462,7 @@ class Cfg:
                 argv += ["--condition_on_previous_text", "False"]
             if not self.verbose:
                 argv += ["--verbose", "False"]
-        if self.extra.strip():
+        if self.extra.strip() and not self.locked:
             try:
                 argv += shlex.split(self.extra)
             except ValueError:
@@ -451,7 +471,7 @@ class Cfg:
 
 
 def load_settings(cfg: Cfg):
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     try:
         cp.read(SETTINGS_PATH)
     except Exception:
@@ -488,8 +508,10 @@ def load_settings(cfg: Cfg):
 
 
 def save_settings(cfg: Cfg):
+    if cfg.locked:   # a remote visitor does not change the owner's settings
+        return
     # read first so the other app's keys (theme, ...) survive
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=None)
     try:
         cp.read(SETTINGS_PATH)
     except Exception:
@@ -497,7 +519,8 @@ def save_settings(cfg: Cfg):
     if not cp.has_section("whisper"):
         cp.add_section("whisper")
     for key in SAVED_KEYS:
-        cp["whisper"][key] = getattr(cfg, key)
+        val = getattr(cfg, key)
+        cp["whisper"][key] = apikeys.plain_address(val) if key == "srv_endpoint" else val
     for key in SAVED_FLAGS:
         cp["whisper"][key] = "yes" if getattr(cfg, key) else "no"
     # the API key is intentionally not written to disk
@@ -505,7 +528,7 @@ def save_settings(cfg: Cfg):
            "send_per": cfg.llm_send_per, "seconds": str(cfg.llm_seconds),
            "unload": "yes" if cfg.llm_unload else "no"}
     for prov, mem in cfg.llm_mem.items():
-        llm[f"{prov}_endpoint"] = mem["endpoint"]
+        llm[f"{prov}_endpoint"] = apikeys.plain_address(mem["endpoint"])
         llm[f"{prov}_model"] = mem["model"]
     cp["llm"] = llm
     cp["last_dirs"] = cfg.last_dirs
@@ -530,23 +553,42 @@ class ProcessWorker(threading.Thread):
         self._proc: Optional[subprocess.Popen] = None
         self._stopped = False
 
+    # the whole process group, not just the child: the runner starts whisper.cpp
+    # and ffmpeg, which would otherwise keep running after Stop
     def stop(self):
         self._stopped = True
-        if self._proc and self._proc.poll() is None:
-            try:
-                self._proc.terminate()
+        p = self._proc
+        if not p or p.poll() is not None:
+            return
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+            return
+        try:
+            os.killpg(p.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+
+        def escalate():
+            for _ in range(20):
+                time.sleep(0.1)
                 try:
-                    self._proc.wait(timeout=0.5)
-                except subprocess.TimeoutExpired:
-                    self._proc.kill()
-            except Exception:
+                    os.killpg(p.pid, 0)
+                except ProcessLookupError:
+                    return
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
                 pass
+        threading.Thread(target=escalate, daemon=True).start()
 
     def run(self):
         self._run_pty() if HAVE_PTY else self._run_pipe()
 
     def _spawn(self, **kw) -> bool:
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", **self.extra_env}
+        # the programs started here get no key variables from the shell, only the
+        # one the job passes on purpose
+        env = {k: v for k, v in os.environ.items() if k not in apikeys.KEY_VARIABLES}
+        env.update({"PYTHONUNBUFFERED": "1", **self.extra_env})
         try:
             self._proc = subprocess.Popen(self.cmd, env=env, **kw)
             return True
@@ -589,8 +631,11 @@ class ProcessWorker(threading.Thread):
         self._finish()
 
     def _run_pipe(self):
+        # its own group (POSIX) or console group (Windows), so Stop reaches the children
+        group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+                 else {"start_new_session": True})
         if not self._spawn(stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                           bufsize=1, text=True):
+                           bufsize=1, text=True, **group):
             return
         try:
             for line in self._proc.stdout:
@@ -674,10 +719,11 @@ NARROW = 720  # below this width the sidebar becomes a bottom bar
 
 
 class App:
-    def __init__(self, page: ft.Page):
+    def __init__(self, page: ft.Page, locked: bool = False):
         self.page = page
         self.cfg = Cfg()
         load_settings(self.cfg)
+        self.cfg.locked = locked
         self.languages = discover_languages()
         self.models = discover_models()
         self.devices = discover_devices()
@@ -722,11 +768,16 @@ class App:
 
     # ----- small widgets -----
     def _text_field(self, key: str, label: str, hint: str = "", **kw) -> ft.TextField:
+        locked = self.cfg.locked and key in OWNER_ONLY
+
         def changed(e):
+            if locked:
+                return
             setattr(self.cfg, key, e.control.value)
             self._refresh_summary()
         f = ft.TextField(value=getattr(self.cfg, key), label=label, hint_text=hint,
-                         tooltip=TIPS.get(key), on_change=changed, **FIELD, **kw)
+                         tooltip=TIPS.get(key), on_change=changed, read_only=locked,
+                         **FIELD, **kw)
         self.fields[key] = f
         return f
 
@@ -920,8 +971,9 @@ class App:
                 self._toast("Could not find whisper-cli on PATH. Browse to it instead.")
             self.page.update()
         return [self._card(
-            self._path_row("cpp_exe", "whisper.cpp program (whisper-cli)"),
-            ft.OutlinedButton("Auto-detect", on_click=detect),
+            *([] if self.cfg.locked else [
+                self._path_row("cpp_exe", "whisper.cpp program (whisper-cli)"),
+                ft.OutlinedButton("Auto-detect", on_click=detect)]),
             self._path_row("cpp_model", "Model file (ggml .bin or .gguf)", kind="ggml"),
             ft.Text("The audio is converted to 16 kHz WAV with ffmpeg first.", size=13,
                     color=MUTED), title=self._model_title("whisper.cpp"))]
@@ -930,22 +982,58 @@ class App:
         async def fetch(_):
             await self.fetch_server_models()
 
-        def key_changed(e):
-            self.srv_key = e.control.value
         return [self._card(
             self._text_field("srv_endpoint", "Server address", "http://localhost:8080/v1"),
             self._line(self._text_field("srv_model", "Model id", "as the server names it"),
                        ft.OutlinedButton("Fetch", on_click=fetch)),
-            ft.TextField(value=self.srv_key, label="API key", hint_text="optional",
-                         password=True, can_reveal_password=True, **FIELD,
-                         on_change=key_changed),
+            *self._key_controls("server", "optional, or set WHISPER_GUI_SERVER_KEY"),
             ft.Text("Works with whisper.cpp's server, faster-whisper-server, LocalAI and "
                     "others that offer /v1/audio/transcriptions.", size=13, color=MUTED),
             title=self._model_title("Server"))]
 
+    # the key field, plus the opt-in switch when a system keyring exists
+    def _key_controls(self, slot: str, hint: str) -> list[ft.Control]:
+        def changed(e):
+            setattr(self, "srv_key" if slot == "server" else "llm_key", e.control.value)
+
+        def remember(e):
+            self.cfg.remember_key = e.control.value
+            self._touch()
+            if not e.control.value:
+                self.page.run_task(self._forget_keys)
+        controls: list[ft.Control] = [ft.TextField(
+            value=self.srv_key if slot == "server" else self.llm_key, label="API key",
+            hint_text=hint, password=True, can_reveal_password=True, **FIELD,
+            on_change=changed)]
+        if apikeys.keyring_available() and not self.cfg.locked:
+            controls.append(ft.Switch(
+                label="Remember in the system keyring", value=self.cfg.remember_key,
+                tooltip="Kept by the desktop's keyring, not in the settings file",
+                on_change=remember, active_color=ACCENT))
+        return controls
+
+    def _endpoint(self, slot: str) -> str:
+        c = self.cfg
+        if slot == "server":
+            return c.srv_endpoint
+        return c.llm_mem[c.llm_engine]["endpoint"] or lt.LLM_DEFAULT_ENDPOINT[c.llm_engine]
+
+    async def _key(self, slot: str) -> str:
+        if apikeys.has_secret(self._endpoint(slot)):
+            self._toast("A password or token in the server address is not saved. "
+                        "Use the API key field instead.")
+        typed = self.srv_key if slot == "server" else self.llm_key
+        return await asyncio.to_thread(apikeys.resolve, typed, slot, self._endpoint(slot),
+                                       self.cfg.remember_key)
+
+    async def _forget_keys(self):
+        for slot in ("server", "llm"):
+            await asyncio.to_thread(apikeys.delete_stored, slot, self._endpoint(slot))
+        self._toast("Removed the saved keys from the keyring")
+
     async def fetch_server_models(self):
         c = self.cfg
-        key = self.srv_key or os.environ.get("OPENAI_API_KEY", "")
+        key = await self._key("server")
         try:
             models = await asyncio.to_thread(
                 lt.LLMClient("openai", c.srv_endpoint, "", key).list_models)
@@ -1008,6 +1096,8 @@ class App:
 
         def remember(key):
             def changed(e):
+                if c.locked:
+                    return
                 mem[key] = e.control.value
                 self._touch()
             return changed
@@ -1018,7 +1108,7 @@ class App:
         by_time = c.llm_send_per == "time"
         sizing = (number("llm_seconds", "Seconds per request", 1, 3600) if by_time
                   else number("llm_batch", "Lines per request", 1, 200))
-        endpoint = ft.TextField(value=mem["endpoint"], label="Endpoint URL", **FIELD,
+        endpoint = ft.TextField(value=mem["endpoint"], label="Endpoint URL", read_only=c.locked, **FIELD,
                                 on_change=remember("endpoint"))
         model = ft.TextField(value=mem["model"], label="Model id", **FIELD,
                              on_change=remember("model"))
@@ -1027,10 +1117,8 @@ class App:
         async def fetch(_):
             await self.fetch_models()
 
-        def key_changed(e):
-            self.llm_key = e.control.value
-        key_hint = (f"required, or set {lt.LLM_KEY_ENV[eng]}" if eng == "anthropic"
-                    else "optional (not needed for LM Studio)")
+        key_hint = ("required, or set ANTHROPIC_API_KEY" if eng == "anthropic"
+                    else "optional, or set WHISPER_GUI_LLM_KEY")
         controls = [
             engine,
             self._language_combo(),
@@ -1039,9 +1127,7 @@ class App:
             self._line(per, ft.Container(sizing, width=180)),
             endpoint,
             self._line(model, ft.OutlinedButton("Fetch", on_click=fetch)),
-            ft.TextField(value=self.llm_key, label="API key", hint_text=key_hint,
-                         password=True, can_reveal_password=True, **FIELD,
-                         on_change=key_changed)]
+            *self._key_controls("llm", key_hint)]
         # unloading only makes sense for a model running on this machine
         if eng == "openai":
             sw = self._switch("llm_unload", "Unload model afterwards",
@@ -1051,7 +1137,7 @@ class App:
 
     async def fetch_models(self):
         c = self.cfg
-        key = self.llm_key or os.environ.get(lt.LLM_KEY_ENV.get(c.llm_engine, ""), "")
+        key = await self._key("llm")
         try:
             models = await asyncio.to_thread(c.client(key).list_models)
         except Exception as e:
@@ -1277,7 +1363,7 @@ class App:
         row = []
         if eng == "cpp" or (eng == "whisper" and not gpu):
             row.append(cell("threads", "CPU threads", sm=4, xs=12))
-        if eng == "whisper":
+        if eng == "whisper" and not c.locked:
             row.append(cell("extra", "Extra CLI arguments", sm=8 if row else 12, xs=12))
         if row:
             more.append(self._grid(row))
@@ -1301,9 +1387,10 @@ class App:
                       ft.Segment(value="native", label="System")],
             selected=[self.cfg.file_dialog],
             on_change=lambda e: self._set("file_dialog", e.control.selected[0]))
-        return [self._card(self._path_row("exe", "Whisper executable"),
-                           ft.OutlinedButton("Auto-detect", on_click=detect),
-                           title="Whisper"),
+        program = [] if self.cfg.locked else [self._card(
+            self._path_row("exe", "Whisper executable"),
+            ft.OutlinedButton("Auto-detect", on_click=detect), title="Whisper")]
+        return [*program,
                 self._card(dialog, ft.Text(
                     "Built-in looks the same everywhere. System uses the desktop's own "
                     "dialog and falls back to the built-in one if that fails.",
@@ -1587,13 +1674,10 @@ class App:
         self.page.update()
 
     # ----- running -----
-    def _api_key(self) -> str:
-        return self.llm_key or os.environ.get(lt.LLM_KEY_ENV.get(self.cfg.llm_engine, ""), "")
-
     def _engine_problem(self) -> Optional[str]:
         c = self.cfg
         if c.engine == "whisper":
-            exe = c.exe or "whisper"
+            exe = c.whisper_program()
             if not (shutil.which(exe) or Path(exe).exists()):
                 return "Whisper was not found. Set it under Settings."
             if self.pt_source == "local" and not c.model.endswith(".pt"):
@@ -1606,7 +1690,7 @@ class App:
             if not c.fw_model.strip():
                 return "Choose a faster-whisper model."
         elif c.engine == "cpp":
-            exe = c.cpp_exe or "whisper-cli"
+            exe = c.cpp_program()
             if not (shutil.which(exe) or Path(exe).exists()):
                 return "whisper.cpp was not found. Set its program under Model."
             if not Path(c.cpp_model).is_file():
@@ -1637,10 +1721,12 @@ class App:
             if not c.llm_mem[c.llm_engine]["model"].strip():
                 self._toast("Enter a model id in the Translation card, or use Fetch.")
                 return
-            if c.llm_engine == "anthropic" and not self._api_key():
+            llm_key = await self._key("llm")
+            if c.llm_engine == "anthropic" and not llm_key:
                 self._toast("Claude needs an API key: paste it in the Translation card "
                             "or set ANTHROPIC_API_KEY before starting the app.")
                 return
+        srv_key = await self._key("server") if c.engine == "server" else ""
         outdir = c.outdir_path()
         try:
             outdir.mkdir(parents=True, exist_ok=True)
@@ -1671,7 +1757,7 @@ class App:
         if self.job["llm"]:
             code, name = c.target()
             self.job.update(
-                client=c.client(self._api_key()), target_code=code, target_name=name,
+                client=c.client(llm_key), target_code=code, target_name=name,
                 batch=c.llm_batch, seconds=c.llm_seconds if c.llm_send_per == "time" else 0,
                 unload=c.llm_engine == "openai" and c.llm_unload)
         # line-buffered output so progress shows up as it happens
@@ -1682,8 +1768,7 @@ class App:
         self._set_running(True)
         self._toggle_dock(force=True)
         # the key travels in the environment, not on the command line
-        env = ({"WGUI_API_KEY": self.srv_key or os.environ.get("OPENAI_API_KEY", "")}
-               if c.engine == "server" else {})
+        env = {"WGUI_API_KEY": srv_key} if c.engine == "server" else {}
         self.worker = ProcessWorker(argv, self._emit, env)
         self.worker.start()
 
@@ -1878,19 +1963,58 @@ class App:
             self.llm_worker.stop()
 
 
+LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+# for a page that other machines can reach: nothing is shown until the access
+# token printed in the terminal is entered
+def lock_screen(page: ft.Page, token: str, on_ok):
+    page.theme_mode = ft.ThemeMode.DARK
+    page.bgcolor = BG
+    box = ft.TextField(label="Access token", password=True, can_reveal_password=True,
+                       autofocus=True, width=360)
+    msg = ft.Text("", color=ft.Colors.RED_300)
+
+    async def check(_):
+        if secrets.compare_digest(box.value.strip().encode(), token.encode()):
+            page.controls.clear()
+            page.update()
+            on_ok()
+        else:
+            msg.value = "Wrong token"
+            box.value = ""
+            page.update()
+    box.on_submit = check
+    page.add(ft.Container(ft.Column(
+        [ft.Text("Whisper GUI", size=20, weight=ft.FontWeight.W_600),
+         ft.Text("Enter the access token shown in the terminal.", color=MUTED),
+         box, ft.FilledButton("Open", on_click=check), msg], spacing=GAP),
+        padding=40))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--web", action="store_true",
                     help="serve in a browser instead of opening a window")
-    # bound to this machine unless asked; the page has no login
+    # bound to this machine unless asked
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8550)
     args = ap.parse_args()
+    remote = args.web and args.host not in LOOPBACK
+    token = os.environ.get("WHISPER_GUI_TOKEN") or secrets.token_urlsafe(16)
 
     async def start(page: ft.Page):
-        App(page)
+        if remote:
+            lock_screen(page, token, lambda: App(page, locked=True))
+        else:
+            App(page)
 
     if args.web:
+        if remote:
+            print(f"Access token: {token}\n"
+                  "The page is served over plain HTTP: only use it on a network you trust.\n"
+                  "Choosing programs and extra arguments is turned off for remote visitors.",
+                  file=sys.stderr)
         ft.run(start, view=ft.AppView.WEB_BROWSER, host=args.host, port=args.port)
     else:
         ft.run(start)
