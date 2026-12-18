@@ -852,11 +852,9 @@ class App:
             selected=[c.engine], on_change=self._on_transcriber)
         llm = c.llm_active()
         translating = c.task == "translate"
-        device = ft.Dropdown(
-            **FIELD,
-            value=c.device, label="Device", menu_height=300, tooltip=TIPS["device"],
-            options=[ft.DropdownOption(key=k, text=t) for k, t in self.devices],
-            on_select=lambda e: self._set("device", e.control.value, vram=True))
+        # the same control as the language field, so the two are always the same height
+        device = self._combo("Device", self.devices, c.device,
+                             lambda k: self._set("device", k, vram=True), tip=TIPS["device"])
         # with an LLM the language is the target and sits in the translation card;
         # otherwise it is the spoken one. whisper.cpp and the server pick their own hardware
         row, names = [], []
@@ -1199,7 +1197,8 @@ class App:
     # Flet's dropdown cannot filter by what a key starts with, so this is a text
     # field with a list under it: entries starting with the typed text only, or
     # the ones containing it when none start with it
-    def _combo(self, label: str, items: list[tuple[str, str]], current: str, on_pick) -> ft.Column:
+    def _combo(self, label: str, items: list[tuple[str, str]], current: str, on_pick,
+               tip: str = "") -> ft.Column:
         names = dict(items)
         state = {"key": current, "hits": items, "gen": 0}
         rows = ft.ListView(spacing=0)
@@ -1253,7 +1252,8 @@ class App:
             self.page.run_task(later)
 
         tf = ft.TextField(
-            value=names.get(current, ""), label=label, **FIELD, on_focus=lambda _: show(),
+            value=names.get(current, ""), label=label, tooltip=tip or None, **FIELD,
+            on_focus=lambda _: show(),
             on_blur=blurred,
             on_change=typed, suffix_icon=ft.Icons.ARROW_DROP_DOWN,
             on_submit=lambda _: pick(state["hits"][0][0]) if state["hits"] else None)
