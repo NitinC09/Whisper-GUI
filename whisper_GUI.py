@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# The Flet version of the GUI: a sidebar with a bottom dock that holds Execute,
-# progress and the output log. Runs the same whisper CLI as whisper-GUI.py
-# (the Dear PyGui version). Desktop: `uv run whisper_GUI.py`; from a phone or
-# another PC: `uv run whisper_GUI.py --web` and open the printed URL.
+# The GUI: a sidebar with a bottom dock that holds Execute, progress and the
+# output log. Runs the whisper CLI, or one of the other engines.
+# Desktop: `uv run whisper_GUI.py`; from a phone or another PC:
+# `uv run whisper_GUI.py --web` and open the printed URL.
 from __future__ import annotations
 
 import argparse
@@ -510,7 +510,7 @@ def load_settings(cfg: Cfg):
 def save_settings(cfg: Cfg):
     if cfg.locked:   # a remote visitor does not change the owner's settings
         return
-    # read first so the other app's keys (theme, ...) survive
+    # read first so keys written by older versions survive
     cp = configparser.ConfigParser(interpolation=None)
     try:
         cp.read(SETTINGS_PATH)
