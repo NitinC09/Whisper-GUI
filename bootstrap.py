@@ -58,8 +58,10 @@ def _env() -> dict[str, str]:
 
 
 def _sync_command(uv: str, project: Path, *extra: str) -> list[str]:
-    # inexact: leave extras the user added (faster-whisper, keyring) installed
-    return [uv, "sync", "--inexact", "--project", str(project), *extra]
+    # inexact: leave extras the user added (faster-whisper, keyring) installed.
+    # frozen: install exactly what uv.lock pins (with its hashes); a plain sync
+    # would resolve again, fetch newer versions and rewrite uv.lock
+    return [uv, "sync", "--frozen", "--inexact", "--project", str(project), *extra]
 
 
 def _present(module: str) -> bool:
@@ -239,19 +241,7 @@ def _theme(dpg):
     return theme
 
 
-def run_window(plan: Plan, progress: Progress, worker: threading.Thread,
-               job: dict) -> bool:
-    """Draws the setup window until the worker is done. False if it could not open."""
-    try:
-        import dearpygui.dearpygui as dpg
-        dpg.create_context()
-        dpg.create_viewport(title=TITLE, width=540, height=300, resizable=False,
-                            max_width=540, max_height=420, clear_color=BG)
-        dpg.setup_dearpygui()
-    except Exception as exc:
-        print(f"{TITLE}: no setup window ({exc}); using the terminal.", file=sys.stderr)
-        return False
-
+def _draw(dpg, plan: Plan, progress: Progress):
     heading = None
     for path in FONTS:
         if os.path.exists(path):
@@ -277,6 +267,27 @@ def run_window(plan: Plan, progress: Progress, worker: threading.Thread,
     dpg.bind_theme(_theme(dpg))
     dpg.set_primary_window("main", True)
     dpg.show_viewport()
+
+
+def run_window(plan: Plan, progress: Progress, worker: threading.Thread,
+               job: dict) -> bool:
+    """Draws the setup window until the worker is done. False if it could not open."""
+    dpg = None
+    try:
+        import dearpygui.dearpygui as dpg
+        dpg.create_context()
+        dpg.create_viewport(title=TITLE, width=540, height=300, resizable=False,
+                            max_width=540, max_height=420, clear_color=BG)
+        dpg.setup_dearpygui()
+        _draw(dpg, plan, progress)
+    except Exception as exc:
+        print(f"{TITLE}: no setup window ({exc}); using the terminal.", file=sys.stderr)
+        if dpg is not None:
+            try:
+                dpg.destroy_context()
+            except Exception:
+                pass
+        return False
     worker.start()
 
     began = time.monotonic()
@@ -320,7 +331,11 @@ def _run(uv: str, project: Path, plan: Plan) -> tuple[str, list[str]]:
         progress, job = Progress(), {}
 
         def work():
-            job["result"] = install(uv, project, plan, progress)
+            try:
+                job["result"] = install(uv, project, plan, progress)
+            except Exception as exc:
+                # without a result the window would never close
+                job["result"] = ("failed", [f"{type(exc).__name__}: {exc}"])
 
         worker = threading.Thread(target=work, daemon=True)
         if run_window(plan, progress, worker, job):

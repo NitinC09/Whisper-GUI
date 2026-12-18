@@ -4,6 +4,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -276,6 +277,34 @@ esac
                 mock.patch.object(bootstrap.os, "execve", lambda uv, cmd, env: subprocess.run([uv] + cmd[1:], env=env)):
             bootstrap._again(str(self.bin / "uv"), self.project, str(self.app), bootstrap.ENTERED)
         self.assertEqual((self.dir / "seen").read_text().strip(), "|1")
+
+    def test_uv_installs_exactly_what_the_lock_pins(self):
+        for extra in ((), ("--check",), ("--no-install-package", "torch")):
+            self.assertIn("--frozen", bootstrap._sync_command("uv", self.project, *extra))
+        self.assertIn("--inexact", bootstrap._sync_command("uv", self.project))
+
+    def test_an_installer_that_crashes_ends_as_a_failure_not_a_hung_window(self):
+        self.fake_uv(1, "exit 0", "Would install 1 packages")
+
+        def behave(progress, worker, job):
+            worker.join(10)
+            self.assertFalse(worker.is_alive())
+
+        with mock.patch.object(bootstrap, "_can_show_window", lambda: True), \
+                mock.patch.object(bootstrap, "_present", lambda name: True), \
+                mock.patch.object(bootstrap, "install", side_effect=OSError("disk full")), \
+                self.fake_window(behave), mock.patch("sys.stderr") as err:
+            restart, code = self.run_ensure()
+        self.assertEqual(code, 1)
+        self.assertIn("disk full", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_a_window_that_fails_while_drawing_falls_back(self):
+        progress, job = bootstrap.Progress(), {}
+        worker = threading.Thread(target=lambda: None)
+        with mock.patch.object(bootstrap, "_draw", side_effect=RuntimeError("no GL")), \
+                mock.patch("sys.stderr"):
+            self.assertFalse(bootstrap.run_window(bootstrap.Plan(True, 1), progress, worker, job))
+        self.assertFalse(worker.ident)
 
     def test_environment_path_follows_uv_project_environment(self):
         self.assertEqual(bootstrap.project_env(self.project), (self.project / ".venv").resolve())
