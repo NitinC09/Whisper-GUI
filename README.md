@@ -138,6 +138,22 @@ The repository never contains API keys. `scripts/check_secrets.py` checks for th
 git config core.hooksPath .githooks
 ```
 
+### Layout
+
+`whisper_GUI.py` is only the entry point: the script header for `uv`, the bootstrap, the access-token screen and `main()`. The window lives in the `whisper_ui` package:
+
+| Module | What it holds |
+|---|---|
+| `theme.py`, `tables.py` | Colours and spacing; the fixed lists and texts (engines, formats, hover tips, sections). Data only. |
+| `engines.py` | What the machine and the installed Whisper offer: languages, models, devices, programs. No UI. |
+| `config.py`, `process.py` | Settings and the command line per engine; the worker that runs a program and the log. No UI. |
+| `app.py` | The `App` class, put together from the mixins below. |
+| `shell.py`, `widgets.py`, `dialogs.py` | The frame (sidebar, dock, navigation), shared widgets, messages and file pickers. |
+| `view_*.py` | One page each: input, model, export, advanced, settings. |
+| `run.py` | Starting, watching and stopping a run, and what happens to its output. |
+
+Nothing in `whisper_ui` may be imported before `bootstrap.ensure()` has run, because it needs Flet; a test checks this.
+
 ### Tests
 
 ```bash
