@@ -30,6 +30,12 @@ def _parts(endpoint: str):
         return "", None, ""
 
 
+# a key sent over plain http to another machine can be read on the way
+def sends_in_clear(endpoint: str) -> bool:
+    host, _, scheme = _parts(endpoint)
+    return scheme == "http" and host not in ("localhost", "::1") and not host.startswith("127.")
+
+
 def env_names(slot: str, endpoint: str) -> list[str]:
     host, _, scheme = _parts(endpoint)
     names = [DEDICATED[slot]]

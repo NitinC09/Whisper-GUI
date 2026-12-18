@@ -1023,8 +1023,13 @@ class App:
             self._toast("A password or token in the server address is not saved. "
                         "Use the API key field instead.")
         typed = self.srv_key if slot == "server" else self.llm_key
-        return await asyncio.to_thread(apikeys.resolve, typed, slot, self._endpoint(slot),
-                                       self.cfg.remember_key)
+        key = await asyncio.to_thread(apikeys.resolve, typed, slot, self._endpoint(slot),
+                                      self.cfg.remember_key)
+        if key and apikeys.sends_in_clear(self._endpoint(slot)):
+            self._warn("The API key is sent over plain http to another machine, so "
+                       "others on the network could read it. Use an https address if "
+                       "the server offers one.")
+        return key
 
     async def _forget_keys(self):
         for slot in ("server", "llm"):

@@ -158,6 +158,8 @@ Your choices are saved to `~/.config/whisper-gui/settings.ini`.
 
 To keep a key between sessions, install the optional keyring support with `uv sync --extra keyring` (add `--extra faster` if you use faster-whisper, as `uv sync` removes extras that are not named). A `Remember in the system keyring` switch then appears under the key field. The key is kept by your desktop's keyring (Secret Service, Keychain or Credential Manager), for that server only.
 
+A key about to be sent over plain `http` to another machine shows a warning, since others on the network could read it. Prefer an `https` address.
+
 A password or token inside a server address (`user:pass@` or after a `?`) is not saved either, so an address that needs a `?` option has to be entered again after a restart.
 
 ### Tests

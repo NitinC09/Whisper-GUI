@@ -71,6 +71,15 @@ class Redirect(unittest.TestCase):
         self.assertEqual(seen, {})
 
 
+class Clear(unittest.TestCase):
+    def test_plain_http_to_another_machine_is_flagged(self):
+        for url in ("http://192.168.1.5:1234/v1", "http://example.com/v1", "http://myhost/v1"):
+            self.assertTrue(apikeys.sends_in_clear(url), url)
+        for url in ("http://localhost:1234/v1", "http://127.0.0.1:8080/v1", "http://[::1]:80/v1",
+                    "https://example.com/v1"):
+            self.assertFalse(apikeys.sends_in_clear(url), url)
+
+
 class Address(unittest.TestCase):
     def test_a_lookalike_address_is_not_the_provider(self):
         for url in ("https://api.openai.com@evil.net/v1", "https://api.openai.com./v1",
