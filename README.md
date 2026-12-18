@@ -51,6 +51,18 @@ Execute the main script:
 uv run whisper-GUI.py
 ```
 
+### Flet version (new)
+
+A redesigned interface with a sidebar, Simple and Advanced modes, and more ways to transcribe:
+```bash
+uv run whisper_gui_flet.py
+```
+
+* **Engines**: Whisper, faster-whisper (`uv sync --extra faster`), whisper.cpp, or any server with an OpenAI-style audio API.
+* **Translation**: Whisper's own (to English), or an LLM through LM Studio, Ollama or Claude after transcribing.
+* **Web and phone**: `uv run whisper_gui_flet.py --web` serves the app on `127.0.0.1:8550`. Use `--host` to open it to other devices; there is no login, so only do that on a trusted network. Transcribing still runs on the computer, not the phone.
+* **Settings** are saved to `~/.config/whisper-gui/settings.ini`. API keys are never written to disk.
+
 If you only use one environment, you can create a .desktop file to launch the application.
 
 Create and save this example desktop file (whisper.desktop) in the PATH: `~/.local/share/applications`.
