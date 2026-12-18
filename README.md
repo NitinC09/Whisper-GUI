@@ -3,6 +3,8 @@
 This program provides a **graphical user interface (GUI)** for running the **OpenAI Whisper transcription tool**. It is built with Flet and runs on Linux, Windows and macOS, and can also be opened in a browser. 
 It handles command construction, execution, and real-time log output, allowing you to easily configure transcription tasks without using the command line.
 
+![Whisper GUI: the Model page](docs/screenshot.png)
+
 ---
 
 ## Installation
