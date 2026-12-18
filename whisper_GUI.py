@@ -38,9 +38,10 @@ from whisper_ui.process import STAMPED, Bridge, Log, ProcessWorker
 from whisper_ui.widgets import Widgets
 from whisper_ui.dialogs import Dialogs
 from whisper_ui.view_input import InputView
+from whisper_ui.view_export import ExportView
 from whisper_ui.tables import (
-    ENGINE_NOTES, ENGINES, FW_COMPUTE, FW_SIZES, MODEL_PT, OUTPUT_FORMATS, SECTIONS, SEND_PER,
-    STRIP_EXTS, SUBTITLES, TASKS, TIPS)
+    ENGINE_NOTES, ENGINES, FW_COMPUTE, FW_SIZES, MODEL_PT, SECTIONS, SEND_PER, STRIP_EXTS,
+    SUBTITLES, TASKS, TIPS)
 from whisper_ui.theme import ACCENT, BG, FIELD, GAP, LINE, MUTED, SELECTED, SIDE, TEXT
 
 import apikeys
@@ -51,7 +52,7 @@ import whisper_info
 NARROW = 720  # below this width the sidebar becomes a bottom bar
 
 
-class App(Widgets, Dialogs, InputView):
+class App(Widgets, Dialogs, InputView, ExportView):
     def __init__(self, page: ft.Page, locked: bool = False):
         self.page = page
         self.cfg = Cfg()
@@ -485,24 +486,6 @@ class App(Widgets, Dialogs, InputView):
         self._refresh_summary()
         self.page.update()
 
-    def _view_export(self):
-        fmts = ft.SegmentedButton(
-            segments=[ft.Segment(value=f, label=f".{f}" if f != "all" else "All")
-                      for f in OUTPUT_FORMATS],
-            selected=[self.cfg.format],
-            on_change=lambda e: self._set("format", e.control.selected[0]))
-        return [self._card(self._path_row("outdir", "Output folder", directory=True),
-                           ft.Text("Leave blank to save next to the input file.", size=12,
-                                   color=MUTED),
-                           self._text_field("outname", "File name (optional)",
-                                            "Same as the input file"),
-                           title="Destination"),
-                self._card(fmts, self._switch(
-                               "drop_wordless", "Remove ***",
-                               "drop lines without words, such as *** or ♪♪, from the output"),
-                           ft.Text(
-                    "Files with the same name in the output folder are overwritten.",
-                    size=13, color=ft.Colors.AMBER), title="Format")]
 
     # "NVIDIA GeForce RTX 4070 (cuda:0)" becomes "NVIDIA GeForce RTX 4070"
     def _device_name(self) -> str:
