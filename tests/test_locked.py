@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import whisper_GUI as w
+from whisper_ui import config
 
 
 def page():
@@ -19,7 +20,7 @@ def page():
 class Locked(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.settings = Path(tempfile.mkdtemp()) / "settings.ini"
-        patcher = mock.patch.object(w, "SETTINGS_PATH", self.settings)
+        patcher = mock.patch.object(config, "SETTINGS_PATH", self.settings)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -27,7 +28,7 @@ class Locked(unittest.IsolatedAsyncioTestCase):
         # the owner's saved server address
         app = w.App(page())
         app.cfg.srv_endpoint = "http://owner-server:8080/v1"
-        w.save_settings(app.cfg)
+        config.save_settings(app.cfg)
         return app
 
     async def test_visitor_cannot_redirect_the_owners_key(self):
@@ -54,7 +55,7 @@ class Locked(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("evil", c.cpp_program())
         self.assertNotIn("--evil", c.command())
         before = self.settings.exists()
-        w.save_settings(c)
+        config.save_settings(c)
         self.assertEqual(self.settings.exists(), before)
 
     async def test_visitor_is_not_offered_the_keyring(self):

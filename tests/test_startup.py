@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import whisper_GUI as w
 import whisper_info
-from whisper_ui import engines
+from whisper_ui import config, engines
 
 
 def in_fresh_python(code: str) -> str:
@@ -70,7 +70,7 @@ class Tables(unittest.TestCase):
 class Devices(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
-        for target, value in ((w, ("SETTINGS_PATH", self.dir / "s.ini")),
+        for target, value in ((config, ("SETTINGS_PATH", self.dir / "s.ini")),
                               (engines, ("XPU_CACHE", self.dir / "xpu.json"))):
             patcher = mock.patch.object(target, *value)
             patcher.start()
@@ -106,7 +106,7 @@ class Devices(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(engines.probe_xpu(), [("xpu:0", "Arc")])
 
     async def test_a_saved_intel_gpu_survives_until_it_is_probed(self):
-        w.save_settings(self.cfg_with_device("xpu:0"))
+        config.save_settings(self.cfg_with_device("xpu:0"))
         with mock.patch.object(w, "may_have_xpu", lambda: True):
             app = w.App(self.page())
         self.assertEqual(app.cfg.device, "xpu:0")
@@ -118,7 +118,7 @@ class Devices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(app.devices[-1], ("cpu", "CPU"))
 
     async def test_a_saved_intel_gpu_that_is_gone_falls_back(self):
-        w.save_settings(self.cfg_with_device("xpu:0"))
+        config.save_settings(self.cfg_with_device("xpu:0"))
         with mock.patch.object(w, "may_have_xpu", lambda: True):
             app = w.App(self.page())
         with mock.patch.object(w, "may_have_xpu", lambda: True), \
@@ -127,7 +127,7 @@ class Devices(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(app.cfg.device, "xpu:0")
 
     def cfg_with_device(self, device):
-        cfg = w.Cfg()
+        cfg = config.Cfg()
         cfg.device = device
         return cfg
 
