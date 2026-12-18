@@ -41,7 +41,7 @@ uv sync
 
 To add or remove a package later, use `uv add <package>` or `uv remove <package>`.
 
-**Note on PyTorch (GPU Support):** The default dependencies include PyTorch (`torch`) and Intel ARC support (`intel-extension-for-pytorch`). 
+**Note on PyTorch (GPU Support):** The default dependencies include PyTorch (`torch`). Intel GPUs (xpu) are supported through PyTorch's built-in XPU backend.
 If you have an NVIDIA or AMD GPU, you must install CUDA toolkit before installing openai-whisper. Consult the official [PyTorch](https://pytorch.org/get-started/locally/) or [Nvidia](https://docs.nvidia.com/cuda/cuda-quick-start-guide/index.html) website for the specific CUDA installation command for your system.
 
 ### 4. Run the Program
