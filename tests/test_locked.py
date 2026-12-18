@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import apikeys
 import whisper_GUI as w
-from whisper_ui import config
+from whisper_ui import config, process
 
 
 def page():
@@ -67,7 +67,7 @@ class Locked(unittest.IsolatedAsyncioTestCase):
 
     async def test_programs_do_not_inherit_key_variables(self):
         out = []
-        worker = w.ProcessWorker(
+        worker = process.ProcessWorker(
             [sys.executable, "-c",
              "import os; print(os.environ.get('OPENAI_API_KEY'), os.environ.get('WGUI_API_KEY'))"],
             lambda kind, payload=None: out.append(payload) if kind == "text" else None,
