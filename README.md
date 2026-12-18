@@ -1,6 +1,6 @@
 # Whisper GUI Documentation
 
-This program provides a **graphical user interface (GUI)** for running the **OpenAI Whisper transcription tool**. It comes in two versions: the original one built with Dear PyGui (`whisper-GUI.py`) and a redesigned one built with Flet (`whisper_gui_flet.py`). 
+This program provides a **graphical user interface (GUI)** for running the **OpenAI Whisper transcription tool**. It comes in two versions: the original one built with Dear PyGui (`whisper-GUI.py`) and a redesigned one built with Flet (`whisper_GUI.py`). 
 It handles command construction, execution, and real-time log output, allowing you to easily configure transcription tasks without using the command line.
 
 ---
@@ -55,7 +55,7 @@ uv run whisper-GUI.py
 
 The redesigned interface has its own script:
 ```bash
-uv run whisper_gui_flet.py
+uv run whisper_GUI.py
 ```
 
 To use faster-whisper as an engine, install the optional package:
