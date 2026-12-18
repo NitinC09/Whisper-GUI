@@ -15,7 +15,11 @@ import argparse
 import asyncio
 import configparser
 import os
+import functools
+import importlib.metadata
 import importlib.util
+import json
+import platform
 import re
 import secrets
 import shlex
@@ -41,13 +45,7 @@ import apikeys
 import fileportal
 import filebrowser
 import llm_translate as lt
-
-try:
-    import whisper
-    from whisper.tokenizer import LANGUAGES
-except Exception:
-    whisper = None
-    LANGUAGES = {}
+import whisper_info
 
 try:
     import pty
@@ -136,19 +134,20 @@ _VRAM_BY_KEYWORD = {"tiny": 1, "base": 1, "small": 2,
 # ==========================================================
 #  Whisper / hardware discovery (no UI)
 # ==========================================================
-def _nvidia_smi_gpus() -> list[tuple[int, str, float]]:
+@functools.cache
+def _nvidia_smi_gpus() -> tuple[tuple[int, str, float], ...]:
     # nvidia-smi in a throwaway process: touching torch.cuda here would
     # reserve GPU memory for as long as the GUI runs
     exe = shutil.which("nvidia-smi")
     if not exe:
-        return []
+        return ()
     try:
         out = subprocess.run(
             [exe, "--query-gpu=index,name,memory.total",
              "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=5, check=True).stdout
     except Exception:
-        return []
+        return ()
     gpus = []
     for line in out.strip().splitlines():
         parts = [p.strip() for p in line.split(",")]
@@ -158,27 +157,24 @@ def _nvidia_smi_gpus() -> list[tuple[int, str, float]]:
             gpus.append((int(parts[0]), parts[1], float(parts[2]) / 1024))
         except ValueError:
             continue
-    return gpus
+    return tuple(gpus)
 
 
 def discover_languages() -> list[str]:
-    if LANGUAGES:
-        return ["auto"] + sorted(LANGUAGES, key=lambda c: LANGUAGES[c].lower())
+    if languages := whisper_info.languages():
+        return ["auto"] + sorted(languages, key=lambda c: languages[c].lower())
     return ["auto"] + _FALLBACK_LANGS
 
 
 def language_label(code: str) -> str:
     if code == "auto":
         return "Auto-detect"
-    name = LANGUAGES.get(code)
+    name = whisper_info.languages().get(code)
     return f"{name.title()} ({code})" if name else code
 
 
 def discover_models() -> list[str]:
-    try:
-        return list(whisper.available_models())
-    except Exception:
-        return list(_FALLBACK_MODELS)
+    return list(whisper_info.models()) or list(_FALLBACK_MODELS)
 
 
 # turbo before large: "large-v3-turbo" is the fast one
@@ -208,10 +204,7 @@ def model_vram_gb(model: str) -> int:
 
 # whisper saves each official model as the basename of its download URL
 def _official_files() -> dict[str, str]:
-    try:
-        return {k: os.path.basename(v) for k, v in whisper._MODELS.items()}
-    except Exception:
-        return {}
+    return {k: os.path.basename(v) for k, v in whisper_info.models().items()}
 
 
 def whisper_cache_dir(model_dir: str = "") -> Path:
@@ -267,18 +260,74 @@ def find_cpp() -> Optional[Path]:
 
 
 def discover_devices() -> list[tuple[str, str]]:
+    # nothing here may import torch: that is 1.7 s of start-up (see probe_xpu)
     devices = [(f"cuda:{i}", f"{n} (cuda:{i})") for i, n, _ in _nvidia_smi_gpus()]
-    try:
-        import torch
-        if getattr(torch, "xpu", None) and torch.xpu.is_available():
-            for i in range(torch.xpu.device_count()):
-                devices.append((f"xpu:{i}", f"{torch.xpu.get_device_name(i)} (xpu:{i})"))
-        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
-            devices.append(("mps", "Apple Silicon (mps)"))
-    except Exception:
-        pass
+    if sys.platform == "darwin" and platform.machine() == "arm64":
+        devices.append(("mps", "Apple Silicon (mps)"))
     devices.append(("cpu", "CPU"))
     return devices
+
+
+def may_have_xpu() -> bool:
+    # an Intel GPU is the only one torch's xpu backend can use
+    if sys.platform.startswith("linux"):
+        return any(p.read_text().strip() == "0x8086"
+                   for p in Path("/sys/class/drm").glob("card*/device/vendor") if p.is_file())
+    return sys.platform == "win32"
+
+
+_XPU_PROBE = ("import torch\n"
+              "if getattr(torch, 'xpu', None) and torch.xpu.is_available():\n"
+              "    for i in range(torch.xpu.device_count()):\n"
+              "        print(i, torch.xpu.get_device_name(i), sep='\\t')\n")
+
+
+XPU_CACHE = Path(os.getenv("XDG_CACHE_HOME", Path.home() / ".cache")) / "whisper-gui" / "xpu.json"
+
+
+def _valid_xpu(entries) -> list[tuple[str, str]]:
+    # the ids end up in the command line, so only the exact shape is accepted
+    return [(d[0], str(d[1])) for d in entries
+            if isinstance(d, (list, tuple)) and len(d) == 2 and isinstance(d[0], str)
+            and re.fullmatch(r"xpu:\d+", d[0])]
+
+
+def probe_xpu() -> list[tuple[str, str]]:
+    # the answer only changes with the torch build, so it is remembered: a probe
+    # loads torch, which costs about two seconds of CPU
+    try:
+        build = importlib.metadata.version("torch")
+    except importlib.metadata.PackageNotFoundError:
+        return []
+    try:
+        saved = json.loads(XPU_CACHE.read_text(encoding="utf-8"))
+        if saved.get("torch") == build:
+            return _valid_xpu(saved["devices"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    found = _run_xpu_probe()
+    try:
+        XPU_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        XPU_CACHE.write_text(json.dumps({"torch": build, "devices": found}), encoding="utf-8")
+    except OSError:
+        pass
+    return found
+
+
+def _run_xpu_probe() -> list[tuple[str, str]]:
+    # a separate program, like nvidia-smi: loading torch here would freeze the window
+    # and keep hundreds of MB in this process
+    try:
+        out = subprocess.run([sys.executable, "-c", _XPU_PROBE], capture_output=True, text=True,
+                             timeout=60, stdin=subprocess.DEVNULL).stdout
+    except Exception:
+        return []
+    found = []
+    for line in out.splitlines():
+        index, _, name = line.partition("\t")
+        if index.isdigit() and name:
+            found.append((f"xpu:{index}", f"{name} (xpu:{index})"))
+    return found
 
 
 def device_vram(device_id: str) -> Optional[float]:
@@ -367,7 +416,7 @@ class Cfg:
         return self.task == "translate" and self.llm_engine != "whisper"
 
     def target(self) -> tuple[str, str]:
-        return self.language, LANGUAGES.get(self.language, self.language).title()
+        return self.language, whisper_info.languages().get(self.language, self.language).title()
 
     def client(self, api_key: str) -> lt.LLMClient:
         eng = self.llm_engine
@@ -741,7 +790,9 @@ class App:
         self.devices = discover_devices()
         if self.cfg.model not in self.models:
             self.cfg.model = self.models[min(3, len(self.models) - 1)]
-        if self.cfg.device not in [d for d, _ in self.devices]:
+        # a saved Intel GPU is checked once the window is up, not dropped now
+        if (self.cfg.device not in [d for d, _ in self.devices]
+                and not (self.cfg.device.startswith("xpu") and may_have_xpu())):
             self.cfg.device = self.devices[0][0]
 
         self.section = "input"
@@ -765,6 +816,21 @@ class App:
 
         self._save_pending = False
         self._build()
+        page.run_task(self._probe_accelerators)
+
+    async def _probe_accelerators(self):
+        if not may_have_xpu():
+            return
+        found = await asyncio.to_thread(probe_xpu)
+        known = {d for d, _ in self.devices}
+        new = [d for d in found if d[0] not in known]
+        if new:
+            self.devices = self.devices[:-1] + new + self.devices[-1:]
+        if self.cfg.device not in [d for d, _ in self.devices]:
+            self.cfg.device = self.devices[0][0]
+        if new:
+            self._show()
+            self.page.update()
 
     # one write shortly after the last change, so typing does not hit the disk per key
     def _touch(self):
@@ -1889,7 +1955,7 @@ class App:
     def _source_language(self) -> Optional[str]:
         if m := re.search(r"--language[=\s]+(\S+)", self.job["extra"]):
             code = m.group(1).lower()
-            return LANGUAGES.get(code, code).title()
+            return whisper_info.languages().get(code, code).title()
         for ln in self.log.clean:
             if m := re.search(r"Detected language:\s*(.+)", ln):
                 return m.group(1).strip()
