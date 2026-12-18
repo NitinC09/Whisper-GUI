@@ -1,4 +1,4 @@
-# LLM translation for the Flet app, copied from whisper-GUI.py (standard
+# LLM translation, taken from the earlier Dear PyGui version of the app (standard
 # library only, no UI code). Whisper's own translate only goes to English;
 # with an LLM engine Whisper transcribes and the LLM translates the files.
 from __future__ import annotations
