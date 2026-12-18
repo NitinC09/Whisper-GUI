@@ -19,24 +19,9 @@ Before starting, ensure you have the following installed on your system:
     * **Linux (Arch):** `sudo pacman -S ffmpeg`
     * **Windows:** Download the binaries or use a package manager like Chocolatey (`choco install ffmpeg`). Ensure the executable is correctly configured in your system's **PATH**.
 
-### Create and Activate a Virtual Environment
+### Install uv
 
-It is highly recommended to use a virtual environment to isolate the project's dependencies.
-
-Create the virtual environment in a directory named '.venv'
-```bash
-python3 -m venv .venv
-```
-Activate the environment
-
-On macOS/Linux:
-```bash
-source .venv/bin/activate
-```
-On Windows (Command Prompt/PowerShell):
-```bash
-.\.venv\Scripts\activate
-```
+The project is managed with [uv](https://docs.astral.sh/uv/getting-started/installation/), which creates the virtual environment and installs the right Python automatically.
 
 ### Clone the Repository
 
@@ -49,21 +34,21 @@ Alternatively, download the zip file.
 
 ### Install Dependencies
 
-For this application to run, you need the Python script (`whisper-GUI.py`), and the `requirements.txt`.
-
-Install the required packages listed in requirements.txt
+From the cloned folder, install everything pinned in `uv.lock`:
 ```bash
-pip install -r requirements.txt
+uv sync
 ```
 
-**Note on PyTorch (GPU Support):** The standard `requirements.txt` installs PyTorch by default (i.e., pip install torch) and Intel ARC support (i.e. pip install intel_extension_for_pytorch). 
+To add or remove a package later, use `uv add <package>` or `uv remove <package>`.
+
+**Note on PyTorch (GPU Support):** The default dependencies include PyTorch (`torch`) and Intel ARC support (`intel-extension-for-pytorch`). 
 If you have an NVIDIA or AMD GPU, you must install CUDA toolkit before installing openai-whisper. Consult the official [PyTorch](https://pytorch.org/get-started/locally/) or [Nvidia](https://docs.nvidia.com/cuda/cuda-quick-start-guide/index.html) website for the specific CUDA installation command for your system.
 
 ### 4. Run the Program
 
-With the virtual environment active, execute the main script:
+Execute the main script:
 ```bash
-python whisper-GUI.py
+uv run whisper-GUI.py
 ```
 
 If you only use one environment, you can create a .desktop file to launch the application.
