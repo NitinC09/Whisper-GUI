@@ -41,6 +41,11 @@ if __name__ == "__main__":
 
 import flet as ft
 
+from whisper_ui.tables import (ENGINE_NOTES, ENGINES, FW_COMPUTE, FW_SIZES, MEDIA_EXTS, MEDIA_FILTER,
+                               MODEL_GGML, MODEL_PT, OUTPUT_FORMATS, OWNER_ONLY, SECTIONS,
+                               SEND_PER, STRIP_EXTS, SUBTITLES, TASKS, TIPS)
+from whisper_ui.theme import ACCENT, BG, CARD, FIELD, GAP, LINE, MUTED, SELECTED, SIDE, TEXT
+
 import apikeys
 import fileportal
 import filebrowser
@@ -54,73 +59,17 @@ try:
 except ImportError:  # Windows
     HAVE_PTY = False
 
-ACCENT = "#4fd1a5"
-# fixed surfaces, so the look does not depend on the Material seed colour
-BG, SIDE, CARD, LINE, MUTED = "#101216", "#15181d", "#1a1e24", "#272c34", "#98a0ac"
-TEXT, SELECTED = "#e8eaee", "#222831"
-TASKS = ["transcribe", "translate"]
-OUTPUT_FORMATS = ["txt", "vtt", "srt", "tsv", "json", "all"]
-STRIP_EXTS = OUTPUT_FORMATS[:-1] + ["doc", "docx", "pdf", "csv", "mp3", "wav", "mp4"]
 WARNING_KEYWORDS = ("UserWarning", "FutureWarning", "DeprecationWarning",
                     "FP16 is not supported", "Performing inference on CPU")
 SETTINGS_PATH = Path.home() / ".config" / "whisper-gui" / "settings.ini"
 DEFAULT_OUTPUT_DIR = Path.home() / "Whisper-Transcripts"
-MEDIA_FILTER = [("Audio and video", [(1, "audio/*"), (1, "video/*")]),
-                ("All files", [(0, "*")])]
-MEDIA_EXTS = ["wav", "mp3", "m4a", "flac", "ogg", "mkv", "mp4", "webm"]
 MAX_LOG_LINES = 5000
 SAVED_KEYS = ("exe", "audio", "outdir", "outname", "extra", "task", "format", "model",
               "language", "device", "temperature", "beam_size", "best_of", "patience",
               "prompt", "threads", "engine", "model_dir", "fw_model", "fw_compute",
               "cpp_exe", "cpp_model", "srv_endpoint", "srv_model", "file_dialog")
 SAVED_FLAGS = ("adv", "word_ts", "fp16", "cond_prev", "verbose", "drop_wordless", "remember_key")
-ENGINES = {"whisper": "Whisper", "faster": "faster-whisper",
-           "cpp": "whisper.cpp", "server": "Server"}
-ENGINE_NOTES = {
-    "whisper": "OpenAI Whisper: official models or your own .pt files.",
-    "faster": "faster-whisper (CTranslate2): quicker and lighter on VRAM.",
-    "cpp": "A whisper.cpp program with a ggml model file; no Python needed.",
-    "server": "A local server with an OpenAI-style audio API. The audio file is "
-              "uploaded to the address below.",
-}
-FW_SIZES = ["tiny", "base", "small", "medium", "large-v3", "turbo", "distil-large-v3"]
-FW_COMPUTE = ["auto", "float16", "int8", "int8_float16", "float32"]
 RUNNER = Path(__file__).with_name("transcribe_runner.py")
-MODEL_PT = [("Whisper model", [(0, "*.pt")]), ("All files", [(0, "*")])]
-MODEL_GGML = [("ggml model", [(0, "*.bin"), (0, "*.gguf")]), ("All files", [(0, "*")])]
-# one look for every single-line input, so rows line up
-FIELD = dict(dense=True)
-# what a remote visitor may not change: where keys and files are sent
-OWNER_ONLY = {"srv_endpoint"}
-# short hints on hover, only for options whose name alone does not explain them
-TIPS = {
-    "outdir": "Leave blank to save next to the input file",
-    "outname": "Leave blank to use the input file's name",
-    "model_dir": "Where Whisper keeps its model files",
-    "fw_model": "A model name, or the path to a CTranslate2 model folder",
-    "cpp_exe": "The whisper.cpp program, usually whisper-cli",
-    "srv_endpoint": "The server's base address, usually ending in /v1",
-    "srv_model": "The model id exactly as the server names it",
-    "temperature": "Randomness while decoding. 0 is the most predictable",
-    "beam_size": "Candidates kept while decoding. More is slower, often more accurate",
-    "best_of": "Candidates tried when sampling with a temperature above 0",
-    "patience": "How long beam search keeps looking. Above 1 is slower",
-    "prompt": "Names or terms Whisper should spell this way",
-    "threads": "CPU threads to use. Blank lets Whisper decide",
-    "extra": "Passed to whisper as they are, after everything above",
-    "word_ts": "Timing for every word. Slower",
-    "cond_prev": "Uses the text so far as context. Turn off if lines start repeating",
-    "fp16": "Half precision, faster on a GPU. Turn off on a CPU",
-    "verbose": "Print each line as it is decoded",
-    "drop_wordless": "Removes lines like *** or music notes from the files",
-    "llm_unload": "Unloads the model from memory when translation ends",
-    "llm_batch": "How many lines go in one request",
-    "llm_seconds": "How many seconds of audio go in one request",
-    "fw_compute": "Number precision. Auto is float16 on a GPU, int8 on a CPU",
-    "device": "The hardware that runs the model",
-}
-GAP = 12   # one spacing for everything inside a card
-SEND_PER = {"lines": "Lines", "time": "Seconds"}
 # "[00:01.000 --> 00:03.000]  text"
 STAMPED = re.compile(r"\s*\[[^\]]*-->[^\]]*\]\s*(.*)")
 
@@ -759,23 +708,6 @@ class Log:
         return "\n".join(self.lines + ([self.cur] if self.cur else []))
 
 
-# ==========================================================
-#  App
-# ==========================================================
-SECTIONS = [  # id, label, icon
-    ("input", "Input", ft.Icons.INSERT_DRIVE_FILE_OUTLINED),
-    ("model", "Model", ft.Icons.MEMORY),
-    ("export", "Export", ft.Icons.FOLDER_OPEN_OUTLINED),
-    ("adv", "Advanced", ft.Icons.TUNE),
-    ("set", "Settings", ft.Icons.SETTINGS_OUTLINED),
-]
-SUBTITLES = {
-    "input": "Choose the audio or video to transcribe",
-    "model": "What to run, in which language and on which device",
-    "export": "Where the results go and in which format",
-    "adv": "Decoding and extra arguments",
-    "set": "Whisper location",
-}
 NARROW = 720  # below this width the sidebar becomes a bottom bar
 
 
