@@ -162,6 +162,13 @@ A key about to be sent over plain `http` to another machine shows a warning, sin
 
 A password or token inside a server address (`user:pass@` or after a `?`) is not saved either, so an address that needs a `?` option has to be entered again after a restart.
 
+### Keeping keys out of the repository
+
+The repository never contains API keys. `scripts/check_secrets.py` checks for them, and a GitHub workflow runs it on every pull request. To run it before every commit, enable the hook once:
+```bash
+git config core.hooksPath .githooks
+```
+
 ### Tests
 
 ```bash

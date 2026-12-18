@@ -90,9 +90,9 @@ class Address(unittest.TestCase):
         self.assertTrue({"OPENAI_API_KEY", "WHISPER_GUI_LLM_KEY"} <= apikeys.KEY_VARIABLES)
 
     def test_secrets_are_removed(self):
-        self.assertEqual(apikeys.plain_address("http://u:p@host:80/v1?token=x"),
+        self.assertEqual(apikeys.plain_address("http://u:p@host:80/v1?token=x"),  # secrets-check: ignore
                          "http://host:80/v1")
-        self.assertTrue(apikeys.has_secret("http://u:p@host/v1"))
+        self.assertTrue(apikeys.has_secret("http://u:p@host/v1"))  # secrets-check: ignore
         self.assertFalse(apikeys.has_secret("http://localhost:1234/v1"))
 
 
