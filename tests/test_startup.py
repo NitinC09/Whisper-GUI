@@ -95,6 +95,13 @@ class Devices(unittest.IsolatedAsyncioTestCase):
             w.probe_xpu()
             self.assertEqual(calls, [1, 1])
 
+    def test_a_tampered_cache_cannot_put_other_ids_on_the_command_line(self):
+        build = w.importlib.metadata.version("torch")
+        w.XPU_CACHE.write_text(json.dumps({"torch": build, "devices": [
+            ["xpu:0", "Arc"], ["cuda:0; rm -rf ~", "x"], ["--help", "y"], 5, ["xpu:1"]]}))
+        with mock.patch.object(w, "_run_xpu_probe", side_effect=AssertionError("probed")):
+            self.assertEqual(w.probe_xpu(), [("xpu:0", "Arc")])
+
     async def test_a_saved_intel_gpu_survives_until_it_is_probed(self):
         w.save_settings(self.cfg_with_device("xpu:0"))
         with mock.patch.object(w, "may_have_xpu", lambda: True):

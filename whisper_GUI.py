@@ -285,6 +285,13 @@ _XPU_PROBE = ("import torch\n"
 XPU_CACHE = Path(os.getenv("XDG_CACHE_HOME", Path.home() / ".cache")) / "whisper-gui" / "xpu.json"
 
 
+def _valid_xpu(entries) -> list[tuple[str, str]]:
+    # the ids end up in the command line, so only the exact shape is accepted
+    return [(d[0], str(d[1])) for d in entries
+            if isinstance(d, (list, tuple)) and len(d) == 2 and isinstance(d[0], str)
+            and re.fullmatch(r"xpu:\d+", d[0])]
+
+
 def probe_xpu() -> list[tuple[str, str]]:
     # the answer only changes with the torch build, so it is remembered: a probe
     # loads torch, which costs about two seconds of CPU
@@ -295,8 +302,8 @@ def probe_xpu() -> list[tuple[str, str]]:
     try:
         saved = json.loads(XPU_CACHE.read_text(encoding="utf-8"))
         if saved.get("torch") == build:
-            return [tuple(d) for d in saved["devices"]]
-    except (OSError, ValueError, KeyError, TypeError):
+            return _valid_xpu(saved["devices"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     found = _run_xpu_probe()
     try:
