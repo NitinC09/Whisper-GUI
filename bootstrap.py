@@ -2,8 +2,9 @@
 # window shows the progress. The window is drawn with Dear PyGui (a 3 MB wheel
 # with no dependencies), so it is the only package installed before the rest.
 # Everything else here is the standard library, because this runs before the
-# packages exist. Start the app with `uv run --no-sync whisper_GUI.py` so uv
-# leaves the installing to this module.
+# packages exist. whisper_GUI.py declares itself a script with no dependencies,
+# so `uv run whisper_GUI.py` does not install the project before this runs;
+# this module then moves on into the project's own environment.
 from __future__ import annotations
 
 import importlib
@@ -25,6 +26,8 @@ TITLE = "Whisper GUI"
 TOOLKIT = "dearpygui"
 # set for the restarted process so it never checks (or loops) again
 RESTARTED = "WHISPER_GUI_BOOTSTRAPPED"
+# set for the hop from uv's empty script environment into the project's
+ENTERED = "WHISPER_GUI_ENTERED"
 SKIP = "WHISPER_GUI_NO_SETUP"
 
 ACCENT, BG, CARD, MUTED, ERROR = (79, 209, 165), (16, 18, 22), (39, 44, 52), (152, 160, 172), (229, 72, 77)
@@ -78,7 +81,7 @@ def check(uv: str, project: Path) -> Plan | None:
         return None if _present("whisper") else Plan(False, None)
     text = done.stdout + done.stderr
     found = re.search(r"Would install (\d+) package", text)
-    # `uv run --no-sync` has already made the empty environment, so look for Whisper itself
+    # the hop into the project has already made the empty environment, so look for Whisper itself
     return Plan("Would create project environment" in text or not _present("whisper"),
                 int(found.group(1)) if found else None)
 
@@ -330,9 +333,16 @@ def _run(uv: str, project: Path, plan: Plan) -> tuple[str, list[str]]:
     return install(uv, project, plan, ConsoleProgress())
 
 
-def _restart(uv: str, project: Path, script: str):
-    env = dict(os.environ)
-    env[RESTARTED] = "1"
+def project_env(project: Path) -> Path:
+    chosen = os.environ.get("UV_PROJECT_ENVIRONMENT")
+    return (project / chosen if chosen else project / ".venv").resolve()
+
+
+def _again(uv: str, project: Path, script: str, flag: str):
+    """Runs the script again inside the project's environment, without syncing it."""
+    # uv's script environment is not the project's; leaving it set makes uv warn
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    env[flag] = "1"
     command = [uv, "run", "--no-sync", "--project", str(project), "python", script, *sys.argv[1:]]
     if os.name == "nt":
         raise SystemExit(subprocess.call(command, env=env))
@@ -341,8 +351,9 @@ def _restart(uv: str, project: Path, script: str):
 
 def ensure(script: str):
     """Installs what is missing, then restarts the app inside the finished environment."""
-    if os.environ.pop(RESTARTED, None) or os.environ.get(SKIP):
+    if os.environ.pop(RESTARTED, None):
         return
+    entered = os.environ.pop(ENTERED, None)
     script = str(Path(script).resolve())
     project = Path(script).parent
     if not (project / "pyproject.toml").is_file():
@@ -354,6 +365,10 @@ def ensure(script: str):
                   "Install it from https://docs.astral.sh/uv/ and start again.", file=sys.stderr)
             raise SystemExit(1)
         return
+    if not entered and Path(sys.prefix).resolve() != project_env(project):
+        _again(uv, project, script, ENTERED)
+    if os.environ.get(SKIP):
+        return
     plan = check(uv, project)
     if plan is None:
         return
@@ -364,4 +379,4 @@ def ensure(script: str):
     if outcome == "failed":
         print(f"{TITLE}: setting up failed.\n" + "\n".join(tail[-8:]), file=sys.stderr)
         raise SystemExit(1)
-    _restart(uv, project, script)
+    _again(uv, project, script, RESTARTED)

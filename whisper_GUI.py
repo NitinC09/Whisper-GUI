@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.13"
+# dependencies = []
+# ///
 # The GUI: a sidebar with a bottom dock that holds Execute, progress and the
 # output log. Runs the whisper CLI, or one of the other engines.
-# Desktop: `uv run --no-sync whisper_GUI.py` (bootstrap.py installs what is
-# missing, with a progress window); from a phone or another PC:
-# `uv run --no-sync whisper_GUI.py --web` and open the printed URL.
+# Desktop: `uv run whisper_GUI.py`; from a phone or another PC:
+# `uv run whisper_GUI.py --web` and open the printed URL.
+# The block above makes uv treat this file as a script with no packages, so it
+# does not install the project first: bootstrap.py does, with a progress window.
 from __future__ import annotations
 
 import argparse

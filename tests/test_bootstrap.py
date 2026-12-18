@@ -1,6 +1,7 @@
 import importlib
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -93,7 +94,7 @@ class Flow(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"PATH": f"{self.bin}{os.pathsep}/usr/bin{os.pathsep}/bin"})
         patcher.start()
         self.addCleanup(patcher.stop)
-        for name in (bootstrap.RESTARTED, bootstrap.SKIP):
+        for name in (bootstrap.RESTARTED, bootstrap.SKIP, bootstrap.ENTERED):
             os.environ.pop(name, None)
         # no window unless a test asks for one
         self.windowed = mock.patch.object(bootstrap, "_can_show_window", lambda: False)
@@ -108,8 +109,11 @@ case "$*" in
 esac
 ''')
 
-    def run_ensure(self):
-        with mock.patch.object(bootstrap, "_restart") as restart:
+    def run_ensure(self, entered: bool = True):
+        # most tests start inside the project environment, as after the hop
+        if entered:
+            os.environ[bootstrap.ENTERED] = "1"
+        with mock.patch.object(bootstrap, "_again") as restart:
             try:
                 bootstrap.ensure(str(self.app))
             except SystemExit as exit_:
@@ -232,6 +236,51 @@ esac
         self.assertLess(time.monotonic() - began, 10)
         with self.assertRaises(ProcessLookupError):
             os.kill(int(marker.read_text()), 0)
+
+    def test_outside_the_project_environment_it_hops_in_first(self):
+        self.fake_uv(0, "exit 9")
+        with mock.patch.object(bootstrap, "_again", side_effect=SystemExit(0)) as again:
+            with self.assertRaises(SystemExit):
+                bootstrap.ensure(str(self.app))
+        again.assert_called_once()
+        self.assertEqual(again.call_args[0][3], bootstrap.ENTERED)
+
+    def test_inside_the_project_environment_it_does_not_hop(self):
+        self.fake_uv(0, "exit 9")
+        env = self.project / ".venv"
+        env.mkdir()
+        with mock.patch.object(sys, "prefix", str(env)), \
+                mock.patch.object(bootstrap, "_again") as again:
+            bootstrap.ensure(str(self.app))
+        again.assert_not_called()
+
+    def test_the_hop_happens_once_even_if_the_environment_is_elsewhere(self):
+        self.fake_uv(0, "exit 9")
+        os.environ[bootstrap.ENTERED] = "1"
+        with mock.patch.object(bootstrap, "_again") as again:
+            bootstrap.ensure(str(self.app))
+        again.assert_not_called()
+        self.assertNotIn(bootstrap.ENTERED, os.environ)
+
+    def test_the_hop_still_happens_when_setup_is_skipped(self):
+        self.fake_uv(0, "exit 9")
+        with mock.patch.dict(os.environ, {bootstrap.SKIP: "1"}), \
+                mock.patch.object(bootstrap, "_again", side_effect=SystemExit(0)) as again:
+            with self.assertRaises(SystemExit):
+                bootstrap.ensure(str(self.app))
+        again.assert_called_once()
+
+    def test_the_hop_drops_the_script_environment_variable(self):
+        script(self.bin, "uv", f'echo "$VIRTUAL_ENV|$WHISPER_GUI_ENTERED" > "{self.dir}/seen"\n')
+        with mock.patch.dict(os.environ, {"VIRTUAL_ENV": "/cache/script-env"}), \
+                mock.patch.object(bootstrap.os, "execve", lambda uv, cmd, env: subprocess.run([uv] + cmd[1:], env=env)):
+            bootstrap._again(str(self.bin / "uv"), self.project, str(self.app), bootstrap.ENTERED)
+        self.assertEqual((self.dir / "seen").read_text().strip(), "|1")
+
+    def test_environment_path_follows_uv_project_environment(self):
+        self.assertEqual(bootstrap.project_env(self.project), (self.project / ".venv").resolve())
+        with mock.patch.dict(os.environ, {"UV_PROJECT_ENVIRONMENT": "elsewhere"}):
+            self.assertEqual(bootstrap.project_env(self.project), (self.project / "elsewhere").resolve())
 
     def test_web_mode_never_opens_a_window(self):
         self.windowed.stop()

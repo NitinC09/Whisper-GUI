@@ -47,11 +47,11 @@ If you have an NVIDIA or AMD GPU, you must install CUDA toolkit before installin
 
 Execute the main script:
 ```bash
-uv run --no-sync whisper_GUI.py
+uv run whisper_GUI.py
 ```
 
-The first start installs the packages, several GB with PyTorch, so it takes a while. `--no-sync` leaves that to the program itself: it first installs only [Dear PyGui](https://github.com/hoffstadt/DearPyGui) (3 MB), which draws a "Setting up" window with the progress, then installs the rest. Without a display, with `--web` or if the window cannot open, the progress is printed in the terminal instead. Closing the window cancels the setup, and the next start continues it. After an update that changes the packages the window appears again, and when nothing is missing the program starts right away.
-Packages you added yourself, such as `faster-whisper`, stay installed. To skip this check, set `WHISPER_GUI_NO_SETUP=1`; a plain `uv run whisper_GUI.py` works too, but then `uv` installs without the window.
+The first start installs the packages, several GB with PyTorch, so it takes a while. The program does this itself: it first installs only [Dear PyGui](https://github.com/hoffstadt/DearPyGui) (3 MB), which draws a "Setting up" window with the progress, then installs the rest. Without a display, with `--web` or if the window cannot open, the progress is printed in the terminal instead. Closing the window cancels the setup, and the next start continues it. After an update that changes the packages the window appears again, and when nothing is missing the program starts right away.
+Packages you added yourself, such as `faster-whisper`, stay installed. To skip the check, set `WHISPER_GUI_NO_SETUP=1`. Running `uv sync` yourself first also works, but then `uv` installs without the window.
 
 To use faster-whisper as an engine, install the optional package:
 ```bash
@@ -72,7 +72,7 @@ Create and save this example desktop file (whisper.desktop) in the PATH: `~/.loc
 Name=Whisper (GUI)
 Type=Application
 Path=/path/to/Whisper-GUI
-Exec=uv run --no-sync whisper_GUI.py
+Exec=uv run whisper_GUI.py
 Icon=com.super_productivity.SuperProductivity
 Terminal=false
 Categories=Audio
