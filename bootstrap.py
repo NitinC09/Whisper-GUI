@@ -1,12 +1,13 @@
 # First-start setup: installs the project's packages with uv while a small
-# window shows the progress. The window is drawn with Dear PyGui (a 3 MB wheel
-# with no dependencies), so it is the only package installed before the rest.
+# window shows the progress. The window is drawn with Flet, the toolkit the app
+# itself uses, so Flet is the only package installed before the rest.
 # Everything else here is the standard library, because this runs before the
 # packages exist. whisper_GUI.py declares itself a script with no dependencies,
 # so `uv run whisper_GUI.py` does not install the project before this runs;
 # this module then moves on into the project's own environment.
 from __future__ import annotations
 
+import asyncio
 import importlib
 import importlib.util
 import os
@@ -23,20 +24,14 @@ from pathlib import Path
 import apikeys
 
 TITLE = "Whisper GUI"
-TOOLKIT = "dearpygui"
+TOOLKIT = ("flet", "flet-desktop")
 # set for the restarted process so it never checks (or loops) again
 RESTARTED = "WHISPER_GUI_BOOTSTRAPPED"
 # set for the hop from uv's empty script environment into the project's
 ENTERED = "WHISPER_GUI_ENTERED"
 SKIP = "WHISPER_GUI_NO_SETUP"
 
-ACCENT, BG, CARD, MUTED, ERROR = (79, 209, 165), (16, 18, 22), (39, 44, 52), (152, 160, 172), (229, 72, 77)
-FONTS = (
-    "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    "/System/Library/Fonts/Helvetica.ttc", "C:/Windows/Fonts/segoeui.ttf",
-)
-
+ACCENT, BG, CARD, MUTED, ERROR = "#4fd1a5", "#101216", "#272c34", "#98a0ac", "#e5484d"
 
 class Plan:
     def __init__(self, first_run: bool, packages: int | None):
@@ -109,19 +104,19 @@ def describe(line: str, total: int | None) -> str | None:
     return None
 
 
-def only_args(lock_text: str, package: str) -> list[str] | None:
-    """uv arguments that install just one package and what it needs, read from uv.lock."""
+def only_args(lock_text: str, *wanted: str) -> list[str] | None:
+    """uv arguments that install just these packages and what they need, read from uv.lock."""
     import tomllib
     packages = {p["name"]: p for p in tomllib.loads(lock_text).get("package", [])}
     needed: set[str] = set()
-    queue = [package]
+    queue = list(wanted)
     while queue:
         name = queue.pop()
         if name in needed or name not in packages:
             continue
         needed.add(name)
         queue += [d["name"] for d in packages[name].get("dependencies", [])]
-    if package not in needed:
+    if not set(wanted) <= needed:
         return None
     args = ["--no-install-project"]
     for name in sorted(packages):
@@ -133,7 +128,7 @@ def only_args(lock_text: str, package: str) -> list[str] | None:
 def install_toolkit(uv: str, project: Path) -> bool:
     """The small first step: only the window library, at the version in uv.lock."""
     try:
-        args = only_args((project / "uv.lock").read_text(encoding="utf-8"), TOOLKIT)
+        args = only_args((project / "uv.lock").read_text(encoding="utf-8"), *TOOLKIT)
     except (OSError, ValueError):
         return False
     if args is None:
@@ -142,7 +137,7 @@ def install_toolkit(uv: str, project: Path) -> bool:
     done = subprocess.run(_sync_command(uv, project, *args), cwd=project, env=_env(),
                           stdin=subprocess.DEVNULL)
     importlib.invalidate_caches()
-    return done.returncode == 0 and _present(TOOLKIT)
+    return done.returncode == 0 and _present(TOOLKIT[0])
 
 
 class Progress:
@@ -223,98 +218,67 @@ def install(uv: str, project: Path, plan: Plan, progress: Progress) -> tuple[str
     return ("done" if proc.returncode == 0 else "failed"), list(tail)
 
 
-def _theme(dpg):
-    with dpg.theme() as theme:
-        with dpg.theme_component(dpg.mvAll):
-            core = dpg.mvThemeCat_Core
-            dpg.add_theme_color(dpg.mvThemeCol_WindowBg, BG, category=core)
-            dpg.add_theme_color(dpg.mvThemeCol_Text, (235, 238, 242), category=core)
-            dpg.add_theme_color(dpg.mvThemeCol_PlotHistogram, ACCENT, category=core)
-            dpg.add_theme_color(dpg.mvThemeCol_FrameBg, CARD, category=core)
-            dpg.add_theme_color(dpg.mvThemeCol_Button, CARD, category=core)
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (58, 66, 77), category=core)
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (75, 85, 99), category=core)
-            dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 8, category=core)
-            dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 14, 8, category=core)
-            dpg.add_theme_style(dpg.mvStyleVar_WindowPadding, 28, 26, category=core)
-            dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 10, 14, category=core)
-    return theme
-
-
-def _draw(dpg, plan: Plan, progress: Progress):
-    heading = None
-    for path in FONTS:
-        if os.path.exists(path):
-            with dpg.font_registry():
-                dpg.bind_font(dpg.add_font(path, 17))
-                heading = dpg.add_font(path, 27)
-            break
-    else:
-        dpg.set_global_font_scale(1.35)
-
-    with dpg.window(tag="main", no_title_bar=True, no_move=True, no_resize=True,
-                    no_close=True, no_scrollbar=True):
-        dpg.add_text(f"Setting up {TITLE}", tag="title")
-        dpg.add_text(plan.text, wrap=480, color=MUTED, tag="intro")
-        dpg.add_progress_bar(tag="bar", width=-1, height=18)
-        dpg.add_text(progress.label, tag="label", color=MUTED, wrap=480)
-        dpg.add_button(label="Cancel", tag="cancel", width=110,
-                       callback=lambda: setattr(progress, "stop", True))
-        dpg.add_button(label="Close", tag="close", width=110, show=False,
-                       callback=lambda: dpg.stop_dearpygui())
-    if heading:
-        dpg.bind_item_font("title", heading)
-    dpg.bind_theme(_theme(dpg))
-    dpg.set_primary_window("main", True)
-    dpg.show_viewport()
-
-
 def run_window(plan: Plan, progress: Progress, worker: threading.Thread,
                job: dict) -> bool:
     """Draws the setup window until the worker is done. False if it could not open."""
-    dpg = None
     try:
-        import dearpygui.dearpygui as dpg
-        dpg.create_context()
-        dpg.create_viewport(title=TITLE, width=540, height=300, resizable=False,
-                            max_width=540, max_height=420, clear_color=BG)
-        dpg.setup_dearpygui()
-        _draw(dpg, plan, progress)
-    except Exception as exc:
+        import flet as ft
+    except ImportError as exc:
         print(f"{TITLE}: no setup window ({exc}); using the terminal.", file=sys.stderr)
-        if dpg is not None:
-            try:
-                dpg.destroy_context()
-            except Exception:
-                pass
         return False
-    worker.start()
 
-    began = time.monotonic()
-    shown_result = False
-    while dpg.is_dearpygui_running():
-        if worker.is_alive():
-            dpg.set_value("label", f"{progress.label}  \u00b7  {progress.elapsed}")
-            # a sweep, not a percentage: uv reports none
-            dpg.set_value("bar", ((time.monotonic() - began) % 2.4) / 2.4)
-        elif "result" in job:
-            outcome, tail = job["result"]
-            if outcome != "failed":
-                break
-            if not shown_result:
-                shown_result = True
-                dpg.set_value("bar", 0.0)
-                dpg.configure_item("cancel", show=False)
-                dpg.configure_item("close", show=True)
-                dpg.configure_item("intro", color=ERROR)
-                dpg.set_value("intro", "Setting up failed.")
-                dpg.set_value("label", "\n".join(tail[-5:]))
-                dpg.configure_item("label", color=ERROR)
-                dpg.set_viewport_height(400)
-        dpg.render_dearpygui_frame()
+    async def start(page: ft.Page):
+        page.title = TITLE
+        page.theme_mode = ft.ThemeMode.DARK
+        page.theme = page.dark_theme = ft.Theme(color_scheme_seed=ACCENT)
+        page.bgcolor = BG
+        page.padding = 28
+        # a tiling window manager may ignore the size, so the content centres itself
+        page.vertical_alignment = ft.MainAxisAlignment.CENTER
+        page.horizontal_alignment = ft.CrossAxisAlignment.CENTER
+        page.window.width, page.window.height = 520, 290
+        page.window.resizable = False
+        page.window.maximizable = False
+        dismissed = asyncio.Event()
+
+        intro = ft.Text(plan.text, size=13, color=MUTED)
+        # no value: an endless bar, because uv reports no percentage
+        bar = ft.ProgressBar(color=ACCENT, bgcolor=CARD)
+        status = ft.Text(progress.label, size=13, color=MUTED, max_lines=6)
+        cancel = ft.OutlinedButton("Cancel", on_click=lambda _: setattr(progress, "stop", True))
+        close = ft.FilledButton("Close", visible=False, on_click=lambda _: dismissed.set())
+        page.add(ft.Column([
+            ft.Text(f"Setting up {TITLE}", size=24, weight=ft.FontWeight.BOLD),
+            intro, ft.Container(height=2), bar, status, ft.Container(height=2),
+            ft.Row([cancel, close]),
+        ], spacing=12, width=460))
+        page.update()
+
+        worker.start()
+        while worker.is_alive():
+            status.value = f"{progress.label}  \u00b7  {progress.elapsed}"
+            page.update()
+            await asyncio.sleep(0.3)
+        outcome, tail = job["result"]
+        if outcome == "failed":
+            bar.value = 0
+            bar.color = ERROR
+            intro.value, intro.color = "Setting up failed.", ERROR
+            status.value, status.color = "\n".join(tail[-5:]), ERROR
+            cancel.visible, close.visible = False, True
+            page.window.height = 380
+            page.update()
+            await dismissed.wait()
+        await page.window.destroy()
+
+    try:
+        ft.run(start)
+    except Exception as exc:
+        if not worker.ident:
+            print(f"{TITLE}: no setup window ({exc}); using the terminal.", file=sys.stderr)
+            return False
     # the window was closed while uv still ran: that is a cancel
     progress.stop = True
-    dpg.destroy_context()
     return True
 
 
@@ -327,7 +291,7 @@ def _can_show_window() -> bool:
 
 
 def _run(uv: str, project: Path, plan: Plan) -> tuple[str, list[str]]:
-    if _can_show_window() and (_present(TOOLKIT) or install_toolkit(uv, project)):
+    if _can_show_window() and (_present(TOOLKIT[0]) or install_toolkit(uv, project)):
         progress, job = Progress(), {}
 
         def work():

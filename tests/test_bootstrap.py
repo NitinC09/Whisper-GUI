@@ -19,8 +19,8 @@ LOCK = '''
 version = 1
 
 [[package]]
-name = "dearpygui"
-version = "2.3.1"
+name = "flet-desktop"
+version = "1.1.4"
 source = { registry = "https://pypi.org/simple" }
 
 [[package]]
@@ -40,7 +40,7 @@ version = "2"
 name = "whisper-gui"
 version = "1"
 source = { virtual = "." }
-dependencies = [{ name = "dearpygui" }, { name = "flet" }, { name = "torch" }]
+dependencies = [{ name = "flet" }, { name = "flet-desktop" }, { name = "torch" }]
 '''
 
 
@@ -58,21 +58,23 @@ class Describe(unittest.TestCase):
         self.assertEqual(bootstrap.describe("Prepared 3 packages in 1s", None), "Installing the packages")
         self.assertIsNone(bootstrap.describe(" + torch==2.9.0", None))
 
-    def test_only_the_window_library_is_installed_first(self):
-        args = bootstrap.only_args(LOCK, "dearpygui")
-        skipped = [args[i + 1] for i, a in enumerate(args) if a == "--no-install-package"]
-        self.assertEqual(sorted(skipped), ["flet", "httpx", "torch", "whisper-gui"])
-        self.assertIn("--no-install-project", args)
+    def skipped(self, *wanted):
+        args = bootstrap.only_args(LOCK, *wanted)
+        return [args[i + 1] for i, a in enumerate(args) if a == "--no-install-package"]
+
+    def test_only_the_window_toolkit_is_installed_first(self):
+        self.assertEqual(sorted(self.skipped(*bootstrap.TOOLKIT)), ["torch", "whisper-gui"])
+        self.assertIn("--no-install-project", bootstrap.only_args(LOCK, "flet"))
 
     def test_a_package_with_dependencies_keeps_them(self):
-        args = bootstrap.only_args(LOCK, "flet")
-        skipped = [args[i + 1] for i, a in enumerate(args) if a == "--no-install-package"]
+        skipped = self.skipped("flet")
         self.assertNotIn("httpx", skipped)
         self.assertNotIn("flet", skipped)
-        self.assertIn("dearpygui", skipped)
+        self.assertIn("flet-desktop", skipped)
 
     def test_a_package_missing_from_the_lock_gives_nothing(self):
         self.assertIsNone(bootstrap.only_args(LOCK, "nothing"))
+        self.assertIsNone(bootstrap.only_args(LOCK, "flet", "nothing"))
 
     def test_plan_text(self):
         self.assertIn("first start", bootstrap.Plan(True, 57).text)
@@ -298,10 +300,11 @@ esac
         self.assertEqual(code, 1)
         self.assertIn("disk full", "".join(c.args[0] for c in err.write.call_args_list))
 
-    def test_a_window_that_fails_while_drawing_falls_back(self):
+    def test_a_window_that_cannot_start_falls_back(self):
+        import flet
         progress, job = bootstrap.Progress(), {}
         worker = threading.Thread(target=lambda: None)
-        with mock.patch.object(bootstrap, "_draw", side_effect=RuntimeError("no GL")), \
+        with mock.patch.object(flet, "run", side_effect=RuntimeError("no display")), \
                 mock.patch("sys.stderr"):
             self.assertFalse(bootstrap.run_window(bootstrap.Plan(True, 1), progress, worker, job))
         self.assertFalse(worker.ident)
