@@ -62,13 +62,20 @@ async def pick(page: ft.Page, title: str, *, directory: bool = False,
         key = lambda p: p.name.lower()
         return sorted(dirs, key=key), sorted(files, key=key)
 
-    def tile(p: Path, folder: bool) -> ft.ListTile:
-        sub = None
-        if not folder:
+    def scan(d: Path):
+        # off the UI thread: a network share or a sleeping disk can take seconds
+        dirs, files = entries(d)
+        shown = (dirs + files)[:LIMIT]
+        sizes = {}
+        for p in shown[len(dirs):]:
             try:
-                sub = ft.Text(_size(p.stat().st_size), size=12, color=MUTED)
+                sizes[p] = _size(p.stat().st_size)
             except OSError:
                 pass
+        return dirs, files, shown, sizes
+
+    def tile(p: Path, folder: bool, sizes: Optional[dict] = None) -> ft.ListTile:
+        sub = ft.Text(sizes[p], size=12, color=MUTED) if sizes and p in sizes else None
         label = str(p) if folder and p.parent == p else p.name
         return ft.ListTile(
             dense=True, leading=ft.Icon(ft.Icons.FOLDER if folder else ft.Icons.INSERT_DRIVE_FILE_OUTLINED,
@@ -77,7 +84,11 @@ async def pick(page: ft.Page, title: str, *, directory: bool = False,
             on_click=(lambda _, p=p: go(p)) if folder else (lambda _, p=p: done(str(p))))
 
     def go(d: Optional[Path]):
+        page.run_task(show, d)
+
+    async def show(d: Optional[Path]):
         # None lists the drives (Windows only)
+        here["asked"] = ask = here.get("asked", 0) + 1
         if d is None:
             here["dir"] = None
             path_box.value = ""
@@ -85,16 +96,20 @@ async def pick(page: ft.Page, title: str, *, directory: bool = False,
             note.value = "Drives"
             page.update()
             return
+        note.value = "Loading ..."
+        page.update()
         try:
-            dirs, files = entries(d)
+            dirs, files, shown, sizes = await asyncio.to_thread(scan, d)
         except OSError as e:
-            note.value = f"Cannot open {d}: {e.strerror or e}"
-            page.update()
+            if ask == here["asked"]:
+                note.value = f"Cannot open {d}: {e.strerror or e}"
+                page.update()
             return
+        if ask != here["asked"]:
+            return   # a newer click already asked for another folder
         here["dir"] = d
         path_box.value = str(d)
-        shown = (dirs + files)[:LIMIT]
-        listing.controls = [tile(p, p in dirs) for p in shown]
+        listing.controls = [tile(p, p in dirs, sizes) for p in shown]
         note.value = ("Only the first %d entries are shown." % LIMIT if len(dirs + files) > LIMIT
                       else "" if shown else "Empty folder")
         page.update()
