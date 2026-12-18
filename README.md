@@ -36,10 +36,7 @@ Alternatively, download the zip file.
 
 ### Install Dependencies
 
-From the cloned folder, install everything pinned in `uv.lock`:
-```bash
-uv sync
-```
+Nothing to do here: the first start in step 4 installs everything pinned in `uv.lock`, with a progress window. To install it beforehand instead, run `uv sync` in the cloned folder.
 
 To add or remove a package later, use `uv add <package>` or `uv remove <package>`.
 
@@ -52,6 +49,9 @@ Execute the main script:
 ```bash
 uv run whisper_GUI.py
 ```
+
+The first start installs the packages, several GB with PyTorch, so it takes a while. The program does this itself: it first installs only Flet (the toolkit the app itself uses), which draws a "Setting up" window with the progress, then installs the rest. Flet's desktop client (about 46 MB) is downloaded once on the first start. Without a display, with `--web` or if the window cannot open, the progress is printed in the terminal instead. Closing the window cancels the setup, and the next start continues it. After an update that changes the packages the window appears again, and when nothing is missing the program starts right away.
+Packages you added yourself, such as `faster-whisper`, stay installed. To skip the check, set `WHISPER_GUI_NO_SETUP=1`. Running `uv sync` yourself first also works, but then `uv` installs without the window.
 
 To use faster-whisper as an engine, install the optional package:
 ```bash
@@ -143,6 +143,10 @@ git config core.hooksPath .githooks
 ```bash
 uv run python -m unittest discover -s tests
 ```
+
+## Credits
+
+This program is only an interface. The speech recognition and translation are done by [Whisper](https://github.com/openai/whisper), created by OpenAI and released under the MIT License. See the paper [Robust Speech Recognition via Large-Scale Weak Supervision](https://arxiv.org/abs/2212.04356) by Radford et al.
 
 ## License
 
