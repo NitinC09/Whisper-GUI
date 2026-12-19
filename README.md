@@ -140,19 +140,22 @@ git config core.hooksPath .githooks
 
 ### Layout
 
-`whisper_GUI.py` is only the entry point: the script header for `uv`, the bootstrap, the access-token screen and `main()`. The window lives in the `whisper_ui` package:
+`whisper_GUI.py` is the only Python file in the project folder: the script header for `uv`, the call to the bootstrap, the access-token screen and `main()`. Everything else lives in the `whisper_ui` package (tests in `tests/`, helper scripts in `scripts/`):
 
 | Module | What it holds |
 |---|---|
 | `theme.py`, `tables.py` | Colours and spacing; the fixed lists and texts (engines, formats, hover tips, sections). Data only. |
 | `engines.py` | What the machine and the installed Whisper offer: languages, models, devices, programs. No UI. |
 | `config.py`, `process.py` | Settings and the command line per engine; the worker that runs a program and the log. No UI. |
+| `bootstrap.py` | First-start setup window and dependency install. Standard library only until Flet is installed. |
+| `apikeys.py`, `llm_translate.py`, `whisper_info.py`, `filebrowser.py`, `fileportal.py` | Key lookup, LLM translation, Whisper's tables read without importing it, the file browser, the portal file picker. |
+| `transcribe_runner.py` | Run by path as a child process for the faster-whisper, whisper.cpp and server engines. |
 | `app.py` | The `App` class, put together from the mixins below. |
 | `shell.py`, `widgets.py`, `dialogs.py` | The frame (sidebar, dock, navigation), shared widgets, messages and file pickers. |
 | `view_*.py` | One page each: input, model, export, advanced, settings. |
 | `run.py` | Starting, watching and stopping a run, and what happens to its output. |
 
-Nothing in `whisper_ui` may be imported before `bootstrap.ensure()` has run, because it needs Flet; a test checks this.
+Only `whisper_ui.bootstrap` may be imported before `bootstrap.ensure()` has run (the rest needs Flet, and `whisper_ui/__init__.py` imports nothing); a test checks this.
 
 ### Tests
 

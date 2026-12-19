@@ -8,9 +8,9 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import apikeys
-import llm_translate as lt
-import whisper_info
+from whisper_ui import apikeys
+from whisper_ui import llm_translate as lt
+from whisper_ui import whisper_info
 from whisper_ui.engines import find_cpp, find_whisper, model_vram_gb
 from whisper_ui.tables import ENGINES, OUTPUT_FORMATS, SEND_PER
 
@@ -21,7 +21,7 @@ SAVED_KEYS = ("exe", "audio", "outdir", "outname", "extra", "task", "format", "m
               "prompt", "threads", "engine", "model_dir", "fw_model", "fw_compute",
               "cpp_exe", "cpp_model", "srv_endpoint", "srv_model", "file_dialog")
 SAVED_FLAGS = ("adv", "word_ts", "fp16", "cond_prev", "verbose", "drop_wordless", "remember_key")
-RUNNER = Path(__file__).resolve().parent.parent / "transcribe_runner.py"
+RUNNER = Path(__file__).resolve().parent / "transcribe_runner.py"
 
 
 @dataclass

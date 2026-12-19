@@ -6,7 +6,7 @@ from typing import Optional
 
 import flet as ft
 
-import llm_translate as lt
+from whisper_ui import llm_translate as lt
 from whisper_ui.config import Cfg, load_settings, save_settings
 from whisper_ui.dialogs import Dialogs
 from whisper_ui.engines import (

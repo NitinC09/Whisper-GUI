@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-RUNNER = ROOT / "transcribe_runner.py"
+RUNNER = ROOT / "whisper_ui" / "transcribe_runner.py"
 FORMATS = "txt,srt,vtt,tsv,json"
 
 
@@ -73,7 +73,7 @@ class Runner(unittest.TestCase):
         self.assertIn("Hi.", (out / "tone name.txt").read_text())
 
     def test_file_name_cannot_break_the_request(self):
-        import transcribe_runner as tr
+        from whisper_ui import transcribe_runner as tr
         evil = self.tmp / 'a"b\r\nX-Evil: 1.wav'
         evil.write_bytes(b"x")
         body = tr.Multipart({"model": "m"}, "file", evil)

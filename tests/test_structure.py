@@ -27,8 +27,25 @@ class Structure(unittest.TestCase):
                       if isinstance(n, ast.If) and "bootstrap.ensure" in ast.unparse(n))
         for node in tree.body:
             if isinstance(node, (ast.Import, ast.ImportFrom)) and node.lineno < ensure:
-                module = node.module if isinstance(node, ast.ImportFrom) else node.names[0].name
-                self.assertNotIn(module.split(".")[0], {"flet", "whisper_ui"}, node.lineno)
+                names = ([node.module] + [f"{node.module}.{a.name}" for a in node.names]
+                         if isinstance(node, ast.ImportFrom) else [a.name for a in node.names])
+                for name in names:
+                    self.assertTrue(name == "whisper_ui" or name == "whisper_ui.bootstrap"
+                                    or name.split(".")[0] not in {"flet", "whisper_ui"}, (node.lineno, name))
+
+    def test_the_package_init_imports_nothing(self):
+        tree = ast.parse((ROOT / "whisper_ui" / "__init__.py").read_text())
+        self.assertFalse([n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))])
+
+    def test_bootstrap_needs_no_third_party_package(self):
+        tree = ast.parse((ROOT / "whisper_ui" / "bootstrap.py").read_text())
+        # flet is imported inside the setup window, after it has been installed
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    self.assertNotIn(a.name.split(".")[0], {"flet", "torch", "whisper"})
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                self.assertNotIn(node.module.split(".")[0], {"flet", "torch", "whisper"})
 
     def test_the_entry_script_keeps_its_uv_header(self):
         head = (ROOT / "whisper_GUI.py").read_text().split("from __future__")[0]

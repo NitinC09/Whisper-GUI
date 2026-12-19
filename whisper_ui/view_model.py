@@ -5,8 +5,8 @@ import asyncio
 
 import flet as ft
 
-import apikeys
-import llm_translate as lt
+from whisper_ui import apikeys
+from whisper_ui import llm_translate as lt
 from whisper_ui.engines import (
     find_cpp, fw_available, fw_downloaded, fw_models, is_downloaded, language_label, model_hint,
     model_vram_gb, scan_local, whisper_cache_dir)

@@ -21,7 +21,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-import apikeys
+from whisper_ui import apikeys
 
 TITLE = "Whisper GUI"
 TOOLKIT = ("flet", "flet-desktop")

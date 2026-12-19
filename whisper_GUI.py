@@ -16,7 +16,7 @@ import os
 import secrets
 import sys
 
-import bootstrap
+from whisper_ui import bootstrap
 
 # before the first third-party import: on a fresh clone nothing is installed yet
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-import apikeys
+from whisper_ui import apikeys
 
 LLM_ENGINES = {
     "whisper": "Whisper built-in (to English only)",

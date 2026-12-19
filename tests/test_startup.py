@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import whisper_GUI as w
-import whisper_info
+from whisper_ui import whisper_info
 from whisper_ui import app as application, config, engines
 
 
@@ -41,7 +41,7 @@ class Startup(unittest.TestCase):
 
     def test_the_tables_match_whisper_itself(self):
         out = in_fresh_python(
-            "import whisper, whisper.tokenizer as t, whisper_info as i\n"
+            "import whisper, whisper.tokenizer as t, whisper_ui.whisper_info as i\n"
             "print(dict(t.LANGUAGES) == i.languages(), dict(whisper._MODELS) == i.models())")
         self.assertEqual(out, "True True")
 

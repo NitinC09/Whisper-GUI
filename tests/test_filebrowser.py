@@ -8,7 +8,7 @@ from unittest import mock
 from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import filebrowser
+from whisper_ui import filebrowser
 
 
 def page():
