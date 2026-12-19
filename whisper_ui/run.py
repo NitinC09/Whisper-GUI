@@ -6,8 +6,8 @@ import re
 import shutil
 from typing import Optional
 
-import llm_translate as lt
-import whisper_info
+from whisper_ui import llm_translate as lt
+from whisper_ui import whisper_info
 from whisper_ui.config import save_settings
 from whisper_ui.engines import device_vram, fw_available
 from whisper_ui.process import Bridge, ProcessWorker, STAMPED

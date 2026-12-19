@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import apikeys
+from whisper_ui import apikeys
 
 
 class Env(unittest.TestCase):

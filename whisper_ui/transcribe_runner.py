@@ -21,7 +21,9 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-import apikeys
+# run by path, so put the project folder on the path to find the package
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from whisper_ui import apikeys  # noqa: E402
 
 FORMATS = ("txt", "vtt", "srt", "tsv", "json")
 

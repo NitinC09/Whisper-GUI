@@ -7,7 +7,7 @@ from unittest import mock
 from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import apikeys
+from whisper_ui import apikeys
 import whisper_GUI as w
 from whisper_ui import config, process
 

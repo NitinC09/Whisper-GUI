@@ -8,8 +8,8 @@ from typing import Optional
 
 import flet as ft
 
-import filebrowser
-import fileportal
+from whisper_ui import filebrowser
+from whisper_ui import fileportal
 from whisper_ui.tables import MEDIA_EXTS, MEDIA_FILTER, MODEL_GGML
 
 

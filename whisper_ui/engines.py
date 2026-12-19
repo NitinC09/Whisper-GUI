@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-import whisper_info
+from whisper_ui import whisper_info
 
 _FALLBACK_LANGS = ["en", "es", "fr", "de", "it", "nl", "pt",
                    "ru", "zh", "ja", "ko", "ar", "hi"]

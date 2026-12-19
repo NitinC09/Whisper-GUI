@@ -10,8 +10,8 @@ import threading
 import time
 from typing import Optional
 
-import apikeys
-import llm_translate as lt
+from whisper_ui import apikeys
+from whisper_ui import llm_translate as lt
 
 try:
     import pty
