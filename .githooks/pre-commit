@@ -1,3 +1,8 @@
-#!/bin/sh
+#!/usr/bin/env python3
 # enable with: git config core.hooksPath .githooks
-exec python3 "$(git rev-parse --show-toplevel)/scripts/check_secrets.py" --staged
+import runpy
+import sys
+from pathlib import Path
+
+sys.argv = ["check_secrets.py", "--staged"]
+runpy.run_path(str(Path(__file__).resolve().parent.parent / "scripts" / "check_secrets.py"), run_name="__main__")
