@@ -55,15 +55,16 @@ class SettingsFile(unittest.IsolatedAsyncioTestCase):
         from unittest import mock
         from unittest.mock import MagicMock
         import whisper_GUI as w
+        from whisper_ui import config
         path = self.tmp_settings = Path(tempfile.mkdtemp()) / "settings.ini"
-        with mock.patch.object(w, "SETTINGS_PATH", path):
+        with mock.patch.object(config, "SETTINGS_PATH", path):
             p = MagicMock()
             p.services, p.width, p.web = [], 1000, False
             app = w.App(p)
             app.srv_key, app.llm_key = "typed-server-value", "typed-llm-value"
             app.cfg.srv_endpoint = "http://user:pw-in-url@host:1/v1?token=in-query"  # secrets-check: ignore
             app.cfg.llm_mem["openai"]["endpoint"] = "http://u:pw2@host:2/v1"  # secrets-check: ignore
-            w.save_settings(app.cfg)
+            config.save_settings(app.cfg)
         text = path.read_text()
         for secret in ("typed-server-value", "typed-llm-value", "pw-in-url",
                        "in-query", "pw2"):

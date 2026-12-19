@@ -7,7 +7,9 @@ from unittest import mock
 from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import apikeys
 import whisper_GUI as w
+from whisper_ui import config, process
 
 
 def page():
@@ -19,7 +21,7 @@ def page():
 class Locked(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.settings = Path(tempfile.mkdtemp()) / "settings.ini"
-        patcher = mock.patch.object(w, "SETTINGS_PATH", self.settings)
+        patcher = mock.patch.object(config, "SETTINGS_PATH", self.settings)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -27,7 +29,7 @@ class Locked(unittest.IsolatedAsyncioTestCase):
         # the owner's saved server address
         app = w.App(page())
         app.cfg.srv_endpoint = "http://owner-server:8080/v1"
-        w.save_settings(app.cfg)
+        config.save_settings(app.cfg)
         return app
 
     async def test_visitor_cannot_redirect_the_owners_key(self):
@@ -54,18 +56,18 @@ class Locked(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("evil", c.cpp_program())
         self.assertNotIn("--evil", c.command())
         before = self.settings.exists()
-        w.save_settings(c)
+        config.save_settings(c)
         self.assertEqual(self.settings.exists(), before)
 
     async def test_visitor_is_not_offered_the_keyring(self):
         app = w.App(page(), locked=True)
-        with mock.patch.object(w.apikeys, "keyring_available", return_value=True):
+        with mock.patch.object(apikeys, "keyring_available", return_value=True):
             labels = [getattr(c, "label", "") for c in app._key_controls("server", "")]
         self.assertNotIn("Remember in the system keyring", labels)
 
     async def test_programs_do_not_inherit_key_variables(self):
         out = []
-        worker = w.ProcessWorker(
+        worker = process.ProcessWorker(
             [sys.executable, "-c",
              "import os; print(os.environ.get('OPENAI_API_KEY'), os.environ.get('WGUI_API_KEY'))"],
             lambda kind, payload=None: out.append(payload) if kind == "text" else None,

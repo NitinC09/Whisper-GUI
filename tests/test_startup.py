@@ -1,3 +1,4 @@
+import importlib.metadata
 import json
 import subprocess
 import sys
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import whisper_GUI as w
 import whisper_info
+from whisper_ui import app as application, config, engines
 
 
 def in_fresh_python(code: str) -> str:
@@ -54,8 +56,8 @@ class Tables(unittest.TestCase):
     def test_not_installed_gives_the_short_fallback_lists(self):
         with mock.patch.object(whisper_info, "package_dir", lambda: None):
             self.assertEqual(whisper_info.languages(), {})
-            self.assertIn("en", w.discover_languages())
-            self.assertIn("medium", w.discover_models())
+            self.assertIn("en", engines.discover_languages())
+            self.assertIn("medium", engines.discover_models())
 
     def test_a_file_that_changed_shape_falls_back_to_importing(self):
         folder = Path(tempfile.mkdtemp())
@@ -68,8 +70,8 @@ class Tables(unittest.TestCase):
 class Devices(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
-        for target, value in ((w, ("SETTINGS_PATH", self.dir / "s.ini")),
-                              (w, ("XPU_CACHE", self.dir / "xpu.json"))):
+        for target, value in ((config, ("SETTINGS_PATH", self.dir / "s.ini")),
+                              (engines, ("XPU_CACHE", self.dir / "xpu.json"))):
             patcher = mock.patch.object(target, *value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -81,50 +83,51 @@ class Devices(unittest.IsolatedAsyncioTestCase):
 
     def test_no_device_probe_loads_torch_here(self):
         self.assertNotIn("torch.xpu", sys.modules)
-        self.assertEqual(w.discover_devices()[-1], ("cpu", "CPU"))
+        self.assertEqual(engines.discover_devices()[-1], ("cpu", "CPU"))
 
     def test_probe_is_remembered_per_torch_build(self):
         calls = []
-        with mock.patch.object(w, "_run_xpu_probe", lambda: calls.append(1) or [("xpu:0", "Arc (xpu:0)")]):
-            self.assertEqual(w.probe_xpu(), [("xpu:0", "Arc (xpu:0)")])
-            self.assertEqual(w.probe_xpu(), [("xpu:0", "Arc (xpu:0)")])
+        with mock.patch.object(engines, "_run_xpu_probe",
+                               lambda: calls.append(1) or [("xpu:0", "Arc (xpu:0)")]):
+            self.assertEqual(engines.probe_xpu(), [("xpu:0", "Arc (xpu:0)")])
+            self.assertEqual(engines.probe_xpu(), [("xpu:0", "Arc (xpu:0)")])
             self.assertEqual(calls, [1])
-            saved = json.loads(w.XPU_CACHE.read_text())
+            saved = json.loads(engines.XPU_CACHE.read_text())
             saved["torch"] = "0.0.0"
-            w.XPU_CACHE.write_text(json.dumps(saved))
-            w.probe_xpu()
+            engines.XPU_CACHE.write_text(json.dumps(saved))
+            engines.probe_xpu()
             self.assertEqual(calls, [1, 1])
 
     def test_a_tampered_cache_cannot_put_other_ids_on_the_command_line(self):
-        build = w.importlib.metadata.version("torch")
-        w.XPU_CACHE.write_text(json.dumps({"torch": build, "devices": [
+        build = importlib.metadata.version("torch")
+        engines.XPU_CACHE.write_text(json.dumps({"torch": build, "devices": [
             ["xpu:0", "Arc"], ["cuda:0; rm -rf ~", "x"], ["--help", "y"], 5, ["xpu:1"]]}))
-        with mock.patch.object(w, "_run_xpu_probe", side_effect=AssertionError("probed")):
-            self.assertEqual(w.probe_xpu(), [("xpu:0", "Arc")])
+        with mock.patch.object(engines, "_run_xpu_probe", side_effect=AssertionError("probed")):
+            self.assertEqual(engines.probe_xpu(), [("xpu:0", "Arc")])
 
     async def test_a_saved_intel_gpu_survives_until_it_is_probed(self):
-        w.save_settings(self.cfg_with_device("xpu:0"))
-        with mock.patch.object(w, "may_have_xpu", lambda: True):
+        config.save_settings(self.cfg_with_device("xpu:0"))
+        with mock.patch.object(application, "may_have_xpu", lambda: True):
             app = w.App(self.page())
         self.assertEqual(app.cfg.device, "xpu:0")
-        with mock.patch.object(w, "may_have_xpu", lambda: True), \
-                mock.patch.object(w, "probe_xpu", lambda: [("xpu:0", "Arc (xpu:0)")]):
+        with mock.patch.object(application, "may_have_xpu", lambda: True), \
+                mock.patch.object(application, "probe_xpu", lambda: [("xpu:0", "Arc (xpu:0)")]):
             await app._probe_accelerators()
         self.assertEqual(app.cfg.device, "xpu:0")
         self.assertIn(("xpu:0", "Arc (xpu:0)"), app.devices)
         self.assertEqual(app.devices[-1], ("cpu", "CPU"))
 
     async def test_a_saved_intel_gpu_that_is_gone_falls_back(self):
-        w.save_settings(self.cfg_with_device("xpu:0"))
-        with mock.patch.object(w, "may_have_xpu", lambda: True):
+        config.save_settings(self.cfg_with_device("xpu:0"))
+        with mock.patch.object(application, "may_have_xpu", lambda: True):
             app = w.App(self.page())
-        with mock.patch.object(w, "may_have_xpu", lambda: True), \
-                mock.patch.object(w, "probe_xpu", lambda: []):
+        with mock.patch.object(application, "may_have_xpu", lambda: True), \
+                mock.patch.object(application, "probe_xpu", lambda: []):
             await app._probe_accelerators()
         self.assertNotEqual(app.cfg.device, "xpu:0")
 
     def cfg_with_device(self, device):
-        cfg = w.Cfg()
+        cfg = config.Cfg()
         cfg.device = device
         return cfg
 

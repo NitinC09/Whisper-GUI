@@ -107,7 +107,7 @@ class Runner(unittest.TestCase):
 @unittest.skipIf(os.name == "nt", "process groups are POSIX")
 class Stop(unittest.TestCase):
     def test_stop_ends_the_programs_the_runner_started(self):
-        import whisper_GUI as w
+        from whisper_ui import process
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             audio = tone(tmp)
@@ -121,7 +121,7 @@ class Stop(unittest.TestCase):
             model = tmp / "ggml-fake.bin"
             model.write_bytes(b"x")
             events = []
-            worker = w.ProcessWorker(
+            worker = process.ProcessWorker(
                 [sys.executable, str(RUNNER), "--backend", "cpp", "--audio", str(audio),
                  "--outdir", str(tmp / "out"), "--formats", "txt", "--model", str(model),
                  "--cpp-exe", str(fake)], lambda kind, payload=None: events.append(kind))
